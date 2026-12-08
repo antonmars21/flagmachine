@@ -419,17 +419,36 @@ body {
 }
 
 /* ========== DROP ZONE ========== */
+/* RO request 2026-12-08: the white drop zone must stay a LARGE target under the
+   dropped flag rows so older race officers can land flags easily - it takes any
+   number of flags and grows with each one. Starting height 240px, compact row
+   spacing (gap 6px). */
 .flag-drop-zone {
-    min-height: 110px;
+    min-height: 240px;
     background-color: #ffffff;
     border: 2px dashed #bbb;
     border-radius: 6px;
-    padding: 8px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
     gap: 6px;
     overflow-y: auto;
     transition: all 0.2s ease;
+}
+
+/* When the zone starts expanding (first flag dropped -> no longer :empty), a
+   10px hint sits at the lowest LEFT corner so the RO knows more flags can be
+   dropped. margin-top:auto pins it to the bottom even while the zone is still
+   at its 240px min-height. */
+.flag-drop-zone:not(:empty)::after {
+    content: "... additional flags";
+    align-self: flex-start;
+    margin-top: auto;
+    font-size: 10px;
+    line-height: 1;
+    color: #999;
+    font-style: italic;
+    padding: 2px 0;
 }
 
 /* LOCKED DROP ZONE (during race) */

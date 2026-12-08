@@ -101,6 +101,35 @@ Human test (on the Dell): run START.bat once -> "Flag Machine" icon appears on
 the desktop; double-click it -> the app launches (one server, the four windows).
 
 =============================
+To Test (coded 2026-12-08, regression PASS, awaiting HUMAN browser test per process rule - Ctrl+F5 first, JS is cached)
+
+KANBAN "bigger white drop zone in start sequence" == CODED 2026-12-08
+RO request: the white drop zone in each Start box is too small once rows are in
+it - older race officers struggle to land a flag in the narrow leftover strip.
+The zone must take any number of flags and stay a big, easy drop target. No
+labels/extra bands - just expand the drop area. (Earlier same-day attempts with
+a separate "... additional flags" band - first under the pane, then inside each
+Start box - were reverted at the RO's request; only this CSS change ships.)
+Fix (one CSS rule, no HTML/JS/API/DB change):
+- style.css: .flag-drop-zone min-height 110px -> 240px (big white landing area),
+  padding 8px -> 12px, row gap kept compact at 6px (the zone is a flex column
+  with no max-height, so every dropped flag appends a row and the zone grows).
+  New: .flag-drop-zone:not(:empty)::after shows a 10px italic "... additional
+  flags" hint pinned to the lowest LEFT corner (align-self:flex-start +
+  margin-top:auto) as soon as the first flag is dropped, i.e. when the
+  expansion starts.
+Regression: GET / renders both Start grids with the 240px-min / 6px-gap drop
+zones and the ::after rule in the served CSS (Flask test
+client on a scratch DB); app.js untouched and parses clean;
+scripts/test_start_event.py PASS. Frontend behaviour needs the RO human test.
+Human test (Ctrl+F5 the RO page): each Start box shows a tall white drop area;
+drop one flag into Start 1 -> the 10px "... additional flags" hint appears at
+the lowest left corner; drag several more flags in -> rows stack compactly (6px
+gap) and the zone grows, hint stays at the bottom-left; the green dragover
+highlight still shows; during a running race the zone is dimmed and refuses
+drops.
+
+=============================
 To Test (coded 2026-11-09, regression PASS, awaiting HUMAN browser test per process rule - Ctrl+F5 first, JS is cached)
 
 KANBAN "Bug - export to csv failed" == CODED 2026-11-09

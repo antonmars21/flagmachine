@@ -71,7 +71,7 @@ static/css/
 ---
 
 ## NEXT STEPS
-See `AgentReadme/SESSION6_PLAN.md` for full handoff notes, known minor bugs, and Session 6 priorities.
+See Develop the LED display board
 
 
 ---

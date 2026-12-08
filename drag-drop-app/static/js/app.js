@@ -229,9 +229,9 @@ function createGrid(gridIndex) {
         </div>
         <div class="flag-drop-zone" id="drop-zone-${gridIndex}" data-grid-index="${gridIndex}"></div>
     `;
-    
+
     container.appendChild(grid);
-    
+
     // Add event listeners for the new grid's drop zone and remove button
     const dropZone = grid.querySelector('.flag-drop-zone');
     setupDropZone(dropZone);
