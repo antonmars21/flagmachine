@@ -169,11 +169,32 @@ the selected file only". Changes in /api/export-blw:
   118-120): 29 template competitors -> 4 kept = exactly the distinct
   participating sailors, 9 result sets = 9 participation rows, fresh race
   indices 1..3; full suite 32/32 PASS.
-- HUMAN TEST REQUIRED: re-export output.blw for the same races, open in the
-  TEST Sailwave - non-registry sailors must no longer appear. Watch whether
-  Sailwave shows blank vs auto-DNC for included sailors missing a ticked
-  race (previously e.g. Brent Moran R2/R3 got DNC from our minimal sets -
-  those records are now simply absent).
+- HUMAN TEST 2026-12-30 PASSED (RO): full flow - End Race -> review/check
+  results -> finalise -> export output.blw -> open in Sailwave -> scoring ->
+  save the series file with scores -> publish results (results.htm for the
+  website). Non-registry sailors no longer appear, no DNC inflation. RO:
+  "smooth and easy... used to be at least 2-3 hours work now a few minutes -
+  job done". Objective 1 COMPLETE; merged to main.
+
+KANBAN wrap-up 2026-12-30 == PASSED HUMAN TESTS (RO, full Sailwave flow:
+"finish race, check results, finalise, open .blw file, sailwave is setup, do
+scoring, save the series file with scores, publish results, results.htm for
+website - job done, used to be at least 2-3 hours work now a few minutes"):
+- "output.blw export (standalone Sailwave file)" (task-1782876000000-906) -
+  PASSED, card moved to Done.
+- "Step 2: RO end-of-day review + combined Sailwave download"
+  (task-1782872400000-905) - PASSED (review, finalise, combined export all
+  exercised in the flow above), card moved to Done.
+- "Sailwave import CSV export (objective 1)" (task-1782867600000-904) -
+  PASSED (RO 2026-12-30: "the results review and export for sailwave are
+  working and passed testing"; superseded as the default path by output.blw,
+  CSV options kept), card moved to Done.
+- "Data synch: move Dec 12 XMAS + Dec 19 Points races into the master DB"
+  (task-1782864000000-901) - PASSED (RO: synced master verified correct on
+  the Dell), card moved to Done.
+All four merged to main 2026-12-30 (feature/sailwave-export fast-forward).
+Remaining open: objective 3 (season standings chart), catch-up dataset,
+Sailwave abandoned-race handling, Dell BLW_TEMPLATE_PATH edit.
 
 =============================
 To Test (coded 2026-12-30, regression PASS - updated assertions + full suite 31/31 + real-data union check, awaiting RO human test per process rule - Ctrl+F5 first, JS is cached)
