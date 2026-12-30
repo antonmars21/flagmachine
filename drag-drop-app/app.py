@@ -2710,10 +2710,11 @@ def import_reviewed_csv():
 # comptotal/compnett/comprank) are ever written - Sailwave calculates all
 # scoring when the RO opens and scores the file (master rule).
 
-# Built-in DEFAULT template path. Per-machine override: the BLW_TEMPLATE_PATH
+# Built-in DEFAULT template path (RO default location 2026-12-30: the
+# Sailwave Examples folder). Per-machine override: the BLW_TEMPLATE_PATH
 # environment variable, set in START.bat / restart_flask.bat next to the other
 # location config (APP_DIR etc.) - see _blw_template_path() below.
-BLW_TEMPLATE_PATH = r'C:\Users\Public\Documents\Sailwave\Results\2026-2027_Season\A_Series\A_Series_2026-2027_unscored.blw'
+BLW_TEMPLATE_PATH = r'C:\Users\Public\Documents\Sailwave\Examples\A_Series_2026-2027_unscored.blw'
 BLW_OUTPUT_FILENAME = 'output.blw'
 # Keys stripped from the template: every 'r*' key is a race-definition or
 # per-race-result record; these exact keys are calculated/setting records too.

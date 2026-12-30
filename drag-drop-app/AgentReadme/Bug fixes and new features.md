@@ -219,6 +219,16 @@ location config?" - YES, implemented with the same pattern as APP_DIR/PYTHON:
   output.blw - it must build from the Dell template (the startup echo shows
   the active path).
 
+KANBAN "BLW template path in START.bat" == AMENDED 2026-12-30 (RO default
+location): the built-in default template path (app.py BLW_TEMPLATE_PATH) and
+the BLW_TEMPLATE_PATH lines in START.bat / restart_flask.bat now point at
+C:\Users\Public\Documents\Sailwave\Examples\A_Series_2026-2027_unscored.blw
+(RO: "default the location of template files to C:\Users\Public\Documents\
+Sailwave\Examples"). The Examples copy is md5-identical to the previous
+Results\2026-2027_Season\A_Series default, so exports are unchanged. Live
+check on the running server: export race 120 -> HTTP 200, same 4
+competitors as before; full suite 32/32 PASS.
+
 =============================
 To Test (coded 2026-12-30, regression PASS - updated assertions + full suite 31/31 + real-data union check, awaiting RO human test per process rule - Ctrl+F5 first, JS is cached)
 

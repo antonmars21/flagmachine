@@ -16,9 +16,9 @@ REM === Sailwave .blw template for the "Export for Sailwave" output.blw ===
 REM EDIT THIS PATH FOR THIS MACHINE if the Sailwave folder lives elsewhere.
 REM Takes effect when the server (re)starts - if the app is ALREADY RUNNING,
 REM restart it first (restart_flask.bat) so the new path is picked up.
-set "BLW_TEMPLATE_PATH=C:\Users\Public\Documents\Sailwave\Results\2026-2027_Season\A_Series\A_Series_2026-2027_unscored.blw"
+set "BLW_TEMPLATE_PATH=C:\Users\Public\Documents\Sailwave\Examples\A_Series_2026-2027_unscored.blw"
 REM Dell PC option - to use it, REM the line above and remove REM from this one:
-REM set "BLW_TEMPLATE_PATH=C:\Users\Public\Documents\Sailwave\Results\2026-2027_Season\A_Series\A_Series_2026-2027_unscored.blw"
+REM set "BLW_TEMPLATE_PATH=C:\Users\Public\Documents\Sailwave\Examples\A_Series_2026-2027_unscored.blw"
 
 if not defined BLW_TEMPLATE_PATH echo NOTE: BLW_TEMPLATE_PATH not set - the built-in default in app.py will be used.
 
