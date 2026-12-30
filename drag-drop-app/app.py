@@ -344,7 +344,6 @@ def _race_ordinal_of_day(race_id, race_date):
             UNION ALL
             SELECT race_id, start_time FROM race_open_starts
         ) s ON s.race_id = r.race_id
-        WHERE r.excluded = 0
         GROUP BY r.race_id
     ''')
     same_day = []
@@ -386,7 +385,6 @@ def _series_race_number(race_id):
             UNION ALL
             SELECT race_id, start_time FROM race_open_starts
         ) s ON s.race_id = r.race_id
-        WHERE r.excluded = 0
         GROUP BY r.race_id
     ''')
     same_series = []
@@ -424,8 +422,8 @@ def _export_race_number(race_id, race_date=None):
     """Sailwave RaceNo for exports and the /api/races list. When the race
     date's calendar event carries a label list ('A Series (4, 5, 6) club
     racing'), the day's races in start order take those numbers in order;
-    races beyond the list continue from the last label (abandoned/false
-    starts are excluded by the RO review step - objective 2 - before export).
+    races beyond the list continue from the last label. Abandoned races
+    (RO decision 2026-12-30) number normally like any other race.
     Without labels, fall back to the series-continuous number, then the
     race-of-day ordinal."""
     race_date = race_date or _race_date(race_id)
@@ -517,13 +515,17 @@ def init_finishsheet_tables():
     if 'code' not in rs_columns:
         c.execute('ALTER TABLE race_sailors ADD COLUMN code TEXT')
 
-    # Backward-compat: add excluded column if races pre-existed without it
-    # (step 2: abandoned/false-start races are excluded from race numbering
-    # and from exports)
+    # Backward-compat: races.abandoned (RO decision 2026-12-30: a legitimate
+    # racing status - e.g. wind dropped mid-race). REPLACES the earlier
+    # 'excluded' flag, which only handled old test data. Abandoned races are
+    # recorded and labelled but number and export normally.
     c.execute("PRAGMA table_info(races)")
     r_columns = [col[1] for col in c.fetchall()]
-    if 'excluded' not in r_columns:
-        c.execute('ALTER TABLE races ADD COLUMN excluded INTEGER DEFAULT 0')
+    if 'abandoned' not in r_columns:
+        if 'excluded' in r_columns:
+            c.execute('ALTER TABLE races RENAME COLUMN excluded TO abandoned')
+        else:
+            c.execute('ALTER TABLE races ADD COLUMN abandoned INTEGER DEFAULT 0')
     if 'finalised_at' not in r_columns:
         # Step 2 (RO decision 2026-12-30): NULL = provisional; set when the
         # RO review import finalises the race
@@ -2034,7 +2036,6 @@ def build_series_template_csv(series_name, current_race_id):
             UNION ALL
             SELECT race_id, start_time FROM race_open_starts
         ) s ON s.race_id = r.race_id
-        WHERE r.excluded = 0
         GROUP BY r.race_id
         ORDER BY st
     ''')
@@ -2316,8 +2317,9 @@ def _parse_race_ids_arg():
 
 
 def _ordered_race_ids(c, race_ids):
-    """Validate ids exist, drop excluded races (step 2: abandoned/false
-    starts), and order combined downloads by earliest start. Returns
+    """Validate ids exist and order combined downloads by earliest start.
+    Abandoned races (RO decision 2026-12-30) number and export normally -
+    the status is recorded and labelled, not skipped. Returns
     (ordered_ids, error_response_or_None)."""
     placeholders = ','.join('?' * len(race_ids))
     known = {r[0] for r in c.execute(
@@ -2325,14 +2327,6 @@ def _ordered_race_ids(c, race_ids):
     unknown = [r for r in race_ids if r not in known]
     if unknown:
         return None, (jsonify({"status": "error", "message": f'Unknown race id(s): {unknown}'}), 400)
-    excluded = {r[0] for r in c.execute(
-        f'SELECT race_id FROM races WHERE race_id IN ({placeholders}) AND excluded = 1', race_ids)}
-    if len(race_ids) == 1 and excluded:
-        return None, (jsonify({"status": "error",
-                               "message": 'Race is marked excluded (abandoned/false start) - nothing to export'}), 400)
-    race_ids = [r for r in race_ids if r not in excluded]
-    if not race_ids:
-        return None, (jsonify({"status": "error", "message": 'All selected races are marked excluded'}), 400)
     if len(race_ids) > 1:
         ph = ','.join('?' * len(race_ids))
         starts = {r[0]: (r[1] or '') for r in c.execute(
@@ -2376,8 +2370,8 @@ def export_race_csv():
     calendar by the race date; without a calendar match it falls back to
     race_<id>_results.csv. ?race_id=N exports a specific past race;
     ?race_ids=a,b,c downloads ONE combined CSV for several races (step 2:
-    header once, races in earliest-start order, RaceNo per race, excluded
-    races skipped). ALWAYS a
+    header once, races in earliest-start order, RaceNo per race; abandoned
+    races export normally). ALWAYS a
     plain CSV download - never a ZIP (kanban "export to csv failed"); the
     series template is its own endpoint."""
     import csv
@@ -2453,22 +2447,23 @@ def export_race_csv():
     )
 
 
-@app.route('/api/races/<int:race_id>/excluded', methods=['POST'])
-def set_race_excluded(race_id):
-    """Step 2: mark/unmark a race as excluded (abandoned or false start).
-    Excluded races are skipped by race numbering and by every export."""
+@app.route('/api/races/<int:race_id>/abandoned', methods=['POST'])
+def set_race_abandoned(race_id):
+    """RO decision 2026-12-30: mark/unmark a race as ABANDONED (a legitimate
+    racing status - e.g. wind dropped mid-race). The status is recorded and
+    labelled; the race still numbers and exports normally."""
     payload = request.get_json(silent=True) or {}
-    excluded = 1 if payload.get('excluded') else 0
+    abandoned = 1 if payload.get('abandoned') else 0
     conn = get_db_connection()
     c = conn.cursor()
     c.execute('SELECT race_id FROM races WHERE race_id = ?', (race_id,))
     if not c.fetchone():
         conn.close()
         return jsonify({"status": "error", "message": "Unknown race"}), 404
-    c.execute('UPDATE races SET excluded = ? WHERE race_id = ?', (excluded, race_id))
+    c.execute('UPDATE races SET abandoned = ? WHERE race_id = ?', (abandoned, race_id))
     conn.commit()
     conn.close()
-    return jsonify({"status": "success", "race_id": race_id, "excluded": bool(excluded)})
+    return jsonify({"status": "success", "race_id": race_id, "abandoned": bool(abandoned)})
 
 
 REVIEW_HEADER = ['RaceID', 'UID', 'Fleet', 'Class', 'SailNo', 'HelmName', 'Handicap',
@@ -2737,7 +2732,7 @@ def list_races():
     older race names/dates/numbers for amendment in Sailwave). Newest first."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('SELECT race_id, start_time, end_time, status, excluded, finalised_at FROM races ORDER BY race_id DESC LIMIT 100')
+    c.execute('SELECT race_id, start_time, end_time, status, abandoned, finalised_at FROM races ORDER BY race_id DESC LIMIT 100')
     rows = c.fetchall()
     conn.close()
     out = []
@@ -2746,18 +2741,18 @@ def list_races():
         race_date = _race_date(rid)
         series = get_calendar_event_for_date(race_date) or ''
         number = _export_race_number(rid, race_date)
-        excluded = bool(r['excluded'])
+        abandoned = bool(r['abandoned'])
         finalised_at = r['finalised_at']
         label = f'Race {number} - {series or "no series"} - {race_date.strftime("%d-%m-%Y")} (#{rid})'
-        if excluded:
-            label = '[EXCLUDED] ' + label
+        if abandoned:
+            label = '[ABANDONED] ' + label
         # RO decision 2026-12-30: status label only - provisional until the
         # RO review import finalises the race
         label += f' [FINALISED {_fmt_stamp(finalised_at)}]' if finalised_at else ' [PROVISIONAL]'
         out.append({
             'race_id': rid,
             'status': r['status'],
-            'excluded': excluded,
+            'abandoned': abandoned,
             'finalised_at': finalised_at,
             'date': race_date.isoformat(),
             'end_time': r['end_time'],

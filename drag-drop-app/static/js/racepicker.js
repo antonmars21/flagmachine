@@ -46,9 +46,13 @@ function rpCloseModals() {
 
 /**
  * Shown after End Race (after the auto-download). opts:
- *   onReview(raceId) - open the review picker for this race
- *   onReset()         - the page's own reset flow
+ *   onReview(raceId)   - open the review picker for this race
+ *   onAbandon(raceId)  - mark the race ABANDONED (e.g. wind dropped), then
+ *                        usually reset for the next race
+ *   onReset()          - the page's own reset flow
  * A race with no recorded laps and no finishes shows a plain note instead.
+ * Abandoned is a legitimate status (RO decision 2026-12-30): recorded and
+ * labelled, the race still numbers and exports normally.
  */
 function showEndRaceChoice(raceId, hasResults, opts) {
     opts = opts || {};
@@ -82,10 +86,14 @@ function showEndRaceChoice(raceId, hasResults, opts) {
                 <p><b>Review results</b> - download this race (tick more races
                 for an end-of-day review), correct Code / Laps / FinishTime in
                 LibreOffice, then import the file back.</p>
+                <p><b>Race Abandoned</b> - wind dropped or the race was
+                abandoned: the status is saved in the score database (the
+                race still exports normally).</p>
                 <p><b>Reset for next race</b> - clear the sheet and carry on.</p>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-submit" id="rp-review">Review results</button>
+                <button class="btn" id="rp-abandoned">Race Abandoned</button>
                 <button class="btn" id="rp-reset">Reset for next race</button>
             </div>
         </div>`;
@@ -94,10 +102,27 @@ function showEndRaceChoice(raceId, hasResults, opts) {
         overlay.remove();
         if (opts.onReview) opts.onReview(raceId);
     });
+    overlay.querySelector('#rp-abandoned').addEventListener('click', async () => {
+        if (!confirm('Mark this race as ABANDONED (e.g. wind dropped)?\nThe status is saved in the score database; the race still exports normally.')) return;
+        overlay.remove();
+        if (opts.onAbandon) await opts.onAbandon(raceId);
+    });
     overlay.querySelector('#rp-reset').addEventListener('click', () => {
         overlay.remove();
         if (opts.onReset) opts.onReset();
     });
+}
+
+/** Mark a race abandoned (POST /api/races/<id>/abandoned). Throws on failure. */
+async function markRaceAbandoned(raceId) {
+    const resp = await fetch(`/api/races/${raceId}/abandoned`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ abandoned: true })
+    });
+    const d = await resp.json();
+    if (d.status !== 'success') throw new Error(d.message || 'failed');
+    return d;
 }
 
 /* ---------- race picker (review download / Sailwave export) ---------- */
@@ -109,8 +134,9 @@ function showEndRaceChoice(raceId, hasResults, opts) {
  *                CSV for all ticked races (?race_ids=a,b,c), otherwise one
  *                CSV per race as before.
  * opts.preselect: race id to tick initially (e.g. the just-ended race).
- * Every race row also has an "excluded" toggle (abandoned/false start):
- * excluded races are skipped by numbering and exports.
+ * Every race row also has an "abandoned" toggle (RO decision 2026-12-30:
+ * a legitimate status - e.g. wind dropped). Abandoned races are labelled
+ * [ABANDONED] but still number and export normally.
  */
 async function openRacePicker(mode, opts) {
     opts = opts || {};
@@ -157,9 +183,9 @@ async function openRacePicker(mode, opts) {
                     <div style="display: flex; gap: 8px; align-items: center; padding: 4px 0;">
                         <input type="checkbox" class="rp-race-cb" value="${r.race_id}" ${r.race_id === opts.preselect ? 'checked' : ''}>
                         <span style="flex: 1;">${rpEsc(r.label)}${r.status === 'RUNNING' ? ' (running)' : ''}</span>
-                        <label style="display: flex; gap: 4px; align-items: center; font-size: 0.85em;" title="Abandoned / false start - skipped by race numbering and exports">
-                            <input type="checkbox" class="rp-excluded-cb" value="${r.race_id}" ${r.excluded ? 'checked' : ''}>
-                            <span>excluded</span>
+                        <label style="display: flex; gap: 4px; align-items: center; font-size: 0.85em;" title="Abandoned race (e.g. wind dropped) - recorded and labelled, still numbers and exports normally">
+                            <input type="checkbox" class="rp-abandoned-cb" value="${r.race_id}" ${r.abandoned ? 'checked' : ''}>
+                            <span>abandoned</span>
                         </label>
                     </div>`).join('')}
             </div>
@@ -171,27 +197,27 @@ async function openRacePicker(mode, opts) {
 
     overlay.querySelector('#rp-close').addEventListener('click', () => overlay.remove());
 
-    // Excluded toggle: written straight through to the server
-    overlay.querySelectorAll('.rp-excluded-cb').forEach(cb => {
+    // Abandoned toggle: written straight through to the server
+    overlay.querySelectorAll('.rp-abandoned-cb').forEach(cb => {
         cb.addEventListener('change', async () => {
             const rid = cb.value;
             try {
-                const resp = await fetch(`/api/races/${rid}/excluded`, {
+                const resp = await fetch(`/api/races/${rid}/abandoned`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ excluded: cb.checked })
+                    body: JSON.stringify({ abandoned: cb.checked })
                 });
                 const d = await resp.json();
                 if (d.status !== 'success') throw new Error(d.message || 'failed');
                 const race = races.find(r => String(r.race_id) === String(rid));
                 if (race) {
-                    race.excluded = cb.checked;
-                    race.label = (cb.checked ? '[EXCLUDED] ' : '') + race.label.replace(/^\[EXCLUDED\] /, '');
+                    race.abandoned = cb.checked;
+                    race.label = (cb.checked ? '[ABANDONED] ' : '') + race.label.replace(/^\[ABANDONED\] /, '');
                 }
             } catch (e) {
-                console.error('Excluded toggle failed:', e);
+                console.error('Abandoned toggle failed:', e);
                 cb.checked = !cb.checked;
-                alert('Could not save the excluded flag - please try again.');
+                alert('Could not save the abandoned flag - please try again.');
             }
         });
     });

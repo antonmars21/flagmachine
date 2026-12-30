@@ -658,6 +658,18 @@ async function endRace() {
                 // recorded results shows a plain "no results" note instead.
                 showEndRaceChoice(data.race_id, data.has_results, {
                     onReview: (rid) => openRacePicker('review', { preselect: rid }),
+                    onAbandon: async (rid) => {
+                        // RO decision 2026-12-30: 'Race Abandoned' at End Race -
+                        // save the status, then reset for the next race
+                        try {
+                            await markRaceAbandoned(rid);
+                        } catch (e) {
+                            console.error('Mark abandoned failed:', e);
+                            alert('Could not save the abandoned status - please try again.');
+                            return;
+                        }
+                        resetFinishSheetFlow(true);
+                    },
                     onReset: () => resetFinishSheetFlow(true)
                 });
             }

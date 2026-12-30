@@ -155,7 +155,8 @@ assert '/api/export-race-csv?race_id=' in rp, 'per-race export path must remain'
 assert '/api/export-race-csv?race_ids=' in rp, 'combined export must use race_ids'
 assert '/api/export-review-csv?race_ids=' in rp, 'review download must use the review endpoint'
 assert '/api/import-reviewed-csv' in rp, 'import reviewed CSV must POST back'
-assert '/excluded' in rp, 'picker must offer the excluded toggle'
+assert '/abandoned' in rp, 'picker must offer the abandoned toggle'
+assert 'Race Abandoned' in rp, 'End Race choice must offer Race Abandoned (RO decision 2026-12-30)'
 assert 'URL.createObjectURL' not in rp, 'blob downloads get blocked as automatic - use sync a[download] clicks'
 assert rp.count('{') == rp.count('}'), 'racepicker.js brace imbalance'
 with open(os.path.join(ROOT, 'static', 'js', 'finishsheet.js'), encoding='utf-8') as f:
@@ -168,11 +169,13 @@ end = end[:end.index('\n}\n')]
 assert '/api/export-race-csv?race_id=' in end and '/api/export-series-template?race_id=' in end, \
     'End Race must auto-download both files'
 assert 'showEndRaceChoice' in end, 'End Race must offer the Review/Reset choice (step 2)'
+assert 'onAbandon' in end, 'finish sheet End Race must wire the Race Abandoned option'
 assert fs.count('{') == fs.count('}'), 'finishsheet.js brace imbalance'
 with open(os.path.join(ROOT, 'static', 'js', 'app.js'), encoding='utf-8') as f:
     ajs = f.read()
 assert 'triggerDownload' in ajs and '/api/export-series-template?race_id=' in ajs, 'RO End Race must auto-download'
 assert 'showEndRaceChoice' in ajs, 'RO End Race must offer the Review/Reset choice (step 2)'
+assert 'onAbandon' in ajs, 'RO End Race must wire the Race Abandoned option'
 assert 'URL.createObjectURL' not in ajs, 'app.js must use sync anchor clicks too'
 assert ajs.count('{') == ajs.count('}'), 'app.js brace imbalance'
 print('PASS: racepicker.js + finishsheet.js + app.js wiring (race picker, combined export, review round-trip, End Race choice, sync downloads, no ZIP path)')

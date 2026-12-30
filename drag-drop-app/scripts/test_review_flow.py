@@ -10,10 +10,11 @@ Covers:
    with microseconds preserved); change summary old->new.
 3) /api/export-race-csv?race_ids=a,b,c - one combined CSV, header once,
    races in earliest-start order, RaceNo per race.
-4) Excluded races (abandoned/false start): POST /api/races/<id>/excluded;
-   skipped by exports (single -> 400, combined -> skipped) and by race
-   numbering (they do not consume calendar labels - the Nov 7 collision
-   fix); /api/races shows the flag + [EXCLUDED] label.
+4) Abandoned races (RO decision 2026-12-30, replaces the earlier 'excluded'
+   flag): POST /api/races/<id>/abandoned; a legitimate status (e.g. wind
+   dropped) - recorded + [ABANDONED] label in /api/races, but the race
+   still numbers and exports normally (single + combined, normal RaceNo);
+   the End Race choice modal offers a 'Race Abandoned' option.
 5) /api/end-race returns has_results (laps or finishes recorded) for the
    End Race choice modal.
 6) RO decisions 2026-12-30: races are PROVISIONAL (status label only) until
@@ -317,39 +318,40 @@ resp = client.get('/api/export-race-csv?race_ids=abc')
 assert resp.status_code == 400, 'malformed race_ids must 400'
 print('PASS: unknown/malformed race_ids rejected')
 
-# --- 7. excluded races ---------------------------------------------------------
-resp = client.post(f'/api/races/{race2}/excluded', json={'excluded': True})
-assert resp.status_code == 200 and resp.get_json()['excluded'] is True, resp.get_json()
+# --- 7. abandoned races (RO decision 2026-12-30, replaces 'excluded') --------
+# abandoned is a legitimate status (e.g. wind dropped): recorded + labelled,
+# but the race still numbers and exports NORMALLY
+resp = client.post(f'/api/races/{race2}/abandoned', json={'abandoned': True})
+assert resp.status_code == 200 and resp.get_json()['abandoned'] is True, resp.get_json()
 
 data = client.get('/api/races').get_json()
 labels = {r['race_id']: r for r in data['races']}
-assert labels[race2]['excluded'] is True, labels[race2]
-assert labels[race2]['label'].startswith('[EXCLUDED]'), labels[race2]['label']
-assert labels[race1]['excluded'] is False
-# numbering: excluded race does not consume a calendar label - race3 moves
-# from label 6 up to 5 (the Nov 7 collision fix)
+assert labels[race2]['abandoned'] is True, labels[race2]
+assert labels[race2]['label'].startswith('[ABANDONED]'), labels[race2]['label']
+assert labels[race1]['abandoned'] is False
+# numbering: abandoned races number normally (they still consume labels)
 assert labels[race1]['race_number'] == 4, labels[race1]
-assert labels[race3]['race_number'] == 5, \
-    f'excluded race must not consume a label; race3 should now be 5: {labels[race3]}'
-print('PASS: excluded flag stored, [EXCLUDED] label, numbering skips excluded races')
+assert labels[race2]['race_number'] == 5, labels[race2]
+assert labels[race3]['race_number'] == 6, labels[race3]
+print('PASS: abandoned flag stored, [ABANDONED] label, numbering unchanged (numbers normally)')
 
-# single export of an excluded race -> 400
+# abandoned races export normally - single and combined
 resp = client.get(f'/api/export-race-csv?race_id={race2}')
-assert resp.status_code == 400, 'single excluded race must 400'
+assert resp.status_code == 200, f'abandoned race must export normally: {resp.status_code}'
+row2 = get_results_csv(resp).strip().splitlines()[1].split(',')
+assert row2[0] == '5', f'abandoned race keeps its normal RaceNo: {row2[0]}'
 resp = client.get(f'/api/export-review-csv?race_ids={race2}')
-assert resp.status_code == 400, 'single excluded race review must 400'
-# combined export skips the excluded race
+assert resp.status_code == 200, 'abandoned race review download must work'
 resp = client.get(f'/api/export-race-csv?race_ids={race1},{race2}')
 assert resp.status_code == 200
-body = get_results_csv(resp)
-race_nos = [l.split(',')[0] for l in body.strip().splitlines()[1:]]
-assert race_nos == ['4', '4', '4'], f'excluded race must be skipped: {race_nos}'
-# un-exclude restores everything
-resp = client.post(f'/api/races/{race2}/excluded', json={'excluded': False})
-assert resp.get_json()['excluded'] is False
+race_nos = [l.split(',')[0] for l in get_results_csv(resp).strip().splitlines()[1:]]
+assert race_nos == ['4', '4', '4', '5'], f'abandoned race included in combined export: {race_nos}'
+# un-abandon clears the flag and label
+resp = client.post(f'/api/races/{race2}/abandoned', json={'abandoned': False})
+assert resp.get_json()['abandoned'] is False
 labels = {r['race_id']: r for r in client.get('/api/races').get_json()['races']}
-assert labels[race2]['race_number'] == 5 and labels[race3]['race_number'] == 6, labels
-print('PASS: excluded races refused singly (400), skipped in combined exports, restored on un-exclude')
+assert labels[race2]['abandoned'] is False and not labels[race2]['label'].startswith('[ABANDONED]'), labels[race2]
+print('PASS: abandoned races export normally (single + combined, normal RaceNo), un-abandon clears flag + label')
 
 # --- 8. /api/end-race has_results ----------------------------------------------
 m.app_state['race_id'] = race3

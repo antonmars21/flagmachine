@@ -101,6 +101,44 @@ Human test (on the Dell): run START.bat once -> "Flag Machine" icon appears on
 the desktop; double-click it -> the app launches (one server, the four windows).
 
 =============================
+To Test (coded 2026-12-30, regression PASS - updated tests + full suite 31/31, awaiting RO human test per process rule)
+
+KANBAN "Step 2: RO end-of-day review + combined Sailwave download" == AMENDED 2026-12-30 (Race Abandoned status replaces 'excluded', RO decisions)
+RO decisions (answered 2026-12-30): abandoned is a LEGITIMATE racing status
+(e.g. wind dropped mid-race) and REPLACES the earlier 'excluded' flag,
+which only existed to handle old test data. Changes:
+- races.abandoned column: the old 'excluded' column is RENAMED to
+  'abandoned' by the additive migration (ALTER TABLE ... RENAME COLUMN,
+  existing flags preserved; fresh DBs get abandoned INTEGER DEFAULT 0).
+  Live dev score.db already migrated by the debug reloader.
+- END RACE choice modal (both pages) now has THREE options: [Review
+  results] [Race Abandoned] [Reset for next race]. Race Abandoned asks a
+  confirm, POSTs /api/races/<id>/abandoned {abandoned:true} (new endpoint;
+  old /excluded endpoint removed), then resets for the next race. Shared
+  helper markRaceAbandoned() in racepicker.js; wired via onAbandon in
+  app.js (RO page -> btn-reset) and finishsheet.js (-> resetFinishSheetFlow).
+- The race picker toggle is relabelled 'abandoned' (was 'excluded'),
+  labels show [ABANDONED] instead of [EXCLUDED].
+- BEHAVIOR CHANGE per RO: abandoned races now NUMBER AND EXPORT NORMALLY
+  (single + combined, normal RaceNo) - the status is recorded and labelled
+  only. The previous skip-numbering/skip-export behavior is REMOVED
+  (_ordered_race_ids no longer drops them; the WHERE excluded = 0 filters
+  are gone from _race_ordinal_of_day / _series_race_number /
+  build_series_template_csv). CONSEQUENCE to watch: abandoned races
+  consume calendar labels again, so the Nov 7/Nov 14 RaceNo collision
+  guard is gone - if old abandoned starts are re-exported together with
+  later days, numbers can collide again. RO will get details on how
+  Sailwave should handle abandoned races later; for now the DB holds the
+  field. The no-results End Race note is unchanged (no abandoned button
+  there - say the word if wanted).
+Regression: test_review_flow.py section 7 rewritten for the new semantics
+(flag stored, [ABANDONED] label, numbering unchanged, single + combined
+exports include the abandoned race with its normal RaceNo, un-abandon
+clears); test_export_workflow.py JS assertions updated (/abandoned
+endpoint, 'Race Abandoned' button, onAbandon wiring both pages). Full
+suite 31/31 PASS.
+
+=============================
 To Test (coded 2026-12-30, regression PASS - extended test + full suite 31/31, awaiting RO human test per process rule)
 
 KANBAN "Step 2: RO end-of-day review + combined Sailwave download" == AMENDED 2026-12-30 (provisional/finalised + last-edited date stamps, RO decisions)
