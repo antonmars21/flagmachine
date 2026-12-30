@@ -489,7 +489,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 // on every End Race button, both pages). A race with no
                 // recorded results shows a plain "no results" note instead.
                 showEndRaceChoice(data.race_id, data.has_results, {
-                    onReview: (rid) => openRacePicker('review', { preselect: rid }),
+                    // RO decision 2026-12-30: reviewing/finalising ONLY from
+                    // the finish sheets - no Review option on this page
+                    allowReview: false,
                     onAbandon: async (rid) => {
                         // RO decision 2026-12-30: 'Race Abandoned' at End Race -
                         // save the status, then reset for the next race
@@ -510,14 +512,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         updateStatusBadge('ENDED');
     });
-
-    // Step 2: end-of-day review + reviewed-CSV import + Sailwave export
-    // (shared race picker in racepicker.js)
-    const btnReview = document.getElementById('btn-review');
-    if (btnReview) btnReview.addEventListener('click', () => openRacePicker('review'));
-    wireImportReviewedButton('btn-import-reviewed', 'import-reviewed-file');
-    const btnExportSailwave = document.getElementById('btn-export-sailwave');
-    if (btnExportSailwave) btnExportSailwave.addEventListener('click', () => openRacePicker('export'));
 
     // Master start time + auto-start (kanban "Master time clock not working"):
     // the server renders the stored values into the inputs; changes are pushed

@@ -157,6 +157,8 @@ assert '/api/export-review-csv?race_ids=' in rp, 'review download must use the r
 assert '/api/import-reviewed-csv' in rp, 'import reviewed CSV must POST back'
 assert '/abandoned' in rp, 'picker must offer the abandoned toggle'
 assert 'Race Abandoned' in rp, 'End Race choice must offer Race Abandoned (RO decision 2026-12-30)'
+assert 'rp-combine' not in rp, 'combine checkbox removed - multi-select ALWAYS downloads ONE file (RO decision 2026-12-30)'
+assert 'allowReview' in rp, 'End Race modal must support allowReview:false (finish-sheets-only review)'
 assert 'URL.createObjectURL' not in rp, 'blob downloads get blocked as automatic - use sync a[download] clicks'
 assert rp.count('{') == rp.count('}'), 'racepicker.js brace imbalance'
 with open(os.path.join(ROOT, 'static', 'js', 'finishsheet.js'), encoding='utf-8') as f:
@@ -174,10 +176,27 @@ assert fs.count('{') == fs.count('}'), 'finishsheet.js brace imbalance'
 with open(os.path.join(ROOT, 'static', 'js', 'app.js'), encoding='utf-8') as f:
     ajs = f.read()
 assert 'triggerDownload' in ajs and '/api/export-series-template?race_id=' in ajs, 'RO End Race must auto-download'
-assert 'showEndRaceChoice' in ajs, 'RO End Race must offer the Review/Reset choice (step 2)'
+assert 'showEndRaceChoice' in ajs, 'RO End Race must offer the End Race choice modal'
 assert 'onAbandon' in ajs, 'RO End Race must wire the Race Abandoned option'
+assert 'allowReview' in ajs, 'RO page End Race modal must pass allowReview:false (finish-sheets-only review)'
+assert "getElementById('btn-review')" not in ajs, 'RO decision 2026-12-30: no review buttons wired on the Race Start page'
 assert 'URL.createObjectURL' not in ajs, 'app.js must use sync anchor clicks too'
 assert ajs.count('{') == ajs.count('}'), 'app.js brace imbalance'
+# RO decision 2026-12-30: review/import/export buttons ONLY on the finish
+# sheets; finish sheet order left-to-right: Undo -> Review -> Import -> Export
+with open(os.path.join(ROOT, 'templates', 'index.html'), encoding='utf-8') as f:
+    idx_html = f.read()
+assert 'btn-review' not in idx_html and 'btn-import-reviewed' not in idx_html \
+    and 'btn-export-sailwave' not in idx_html and 'import-reviewed-file' not in idx_html, \
+    'Race Start page must not carry review/import/export buttons'
+with open(os.path.join(ROOT, 'templates', 'finishsheet.html'), encoding='utf-8') as f:
+    fs_html = f.read()
+i_undo = fs_html.index('id="btn-step-back"')
+i_rev = fs_html.index('id="btn-review"')
+i_imp = fs_html.index('id="btn-import-reviewed"')
+i_exp = fs_html.index('id="btn-export-csv"')
+assert i_undo < i_rev < i_imp < i_exp, \
+    'finish sheet button order must be Undo -> Review -> Import reviewed -> Export for Sailwave'
 print('PASS: racepicker.js + finishsheet.js + app.js wiring (race picker, combined export, review round-trip, End Race choice, sync downloads, no ZIP path)')
 
 shutil.rmtree(tempdir)

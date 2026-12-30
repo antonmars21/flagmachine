@@ -101,6 +101,34 @@ Human test (on the Dell): run START.bat once -> "Flag Machine" icon appears on
 the desktop; double-click it -> the app launches (one server, the four windows).
 
 =============================
+To Test (coded 2026-12-30, regression PASS - updated assertions + full suite 31/31 + real-data union check, awaiting RO human test per process rule - Ctrl+F5 first, JS is cached)
+
+KANBAN "Step 2: RO end-of-day review + combined Sailwave download" == AMENDED 2026-12-30 (finish-sheets-only review + button order + always-one-file export, RO decisions)
+RO decisions (2026-12-30): (1) REVIEW/IMPORT/EXPORT buttons REMOVED from the
+Race Start page (templates/index.html) and their wiring from app.js -
+reviewing and finalising happen ONLY from the finish sheets. The Race Start
+page End Race modal now passes allowReview:false, so it shows only
+[Race Abandoned] [Reset for next race] (no Review option there either);
+racepicker.js showEndRaceChoice supports allowReview (default true - finish
+sheets unchanged, all three options). racepicker.js is still loaded on the
+Race Start page for the End Race modal + markRaceAbandoned. (2) Finish sheet
+button order left-to-right in sequence of events: ... End Race, Undo, REVIEW,
+IMPORT REVIEWED CSV, EXPORT FOR SAILWAVE, Import Sailwave sailors (was:
+Export before Review/Import). (3) EXPORT FOR SAILWAVE ALWAYS DOWNLOADS ONE
+FILE when 2+ races are ticked: the "Combine into one file" checkbox is
+REMOVED (it was easy to miss - the likely cause of the RO's "did not union"
+report); multi-select goes straight to /api/export-race-csv?race_ids=a,b,c.
+A single ticked race keeps the old behavior (results CSV + series template).
+Server-side union was verified with REAL dev data (races 117/118/119 -> ONE
+file "3 races combined 19-12-2026.csv", 15 rows = exact sum of the three
+single-race exports 10+1+4, header once, RaceNo per race) via a read-only
+scratch-copy check. Regression: test_export_workflow.py assertions updated
+(no rp-combine, allowReview present, no btn-review wiring in app.js,
+index.html carries no review/import/export buttons, finishsheet.html button
+order Undo < Review < Import < Export asserted by position). Full suite
+31/31 PASS.
+
+=============================
 To Test (coded 2026-12-30, regression PASS - updated tests + full suite 31/31, awaiting RO human test per process rule)
 
 KANBAN "Step 2: RO end-of-day review + combined Sailwave download" == AMENDED 2026-12-30 (Race Abandoned status replaces 'excluded', RO decisions)

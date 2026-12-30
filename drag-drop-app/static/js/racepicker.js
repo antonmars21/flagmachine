@@ -11,7 +11,9 @@
  *   Review  -> race picker -> download REVIEW CSV (RaceID/UID keys; the RO
  *              edits only Code / Laps / FinishTime in LibreOffice)
  *   Import reviewed CSV button -> file picker -> POST /api/import-reviewed-csv
- *   Export for Sailwave -> race picker (+ "Combine into one file") -> CSV
+ *   Export for Sailwave -> race picker -> ONE combined CSV for 2+ races
+ * (RO decision 2026-12-30: review/import/export buttons and the Review
+ * option exist ONLY on the finish sheets, not on the Race Start page).
  */
 
 /* ---------- small shared helpers ---------- */
@@ -56,6 +58,9 @@ function rpCloseModals() {
  */
 function showEndRaceChoice(raceId, hasResults, opts) {
     opts = opts || {};
+    // RO decision 2026-12-30: the Race Start page passes allowReview:false -
+    // reviewing/finalising only from the finish sheets
+    const allowReview = opts.allowReview !== false;
     rpCloseModals();
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
@@ -83,22 +88,23 @@ function showEndRaceChoice(raceId, hasResults, opts) {
             <div class="modal-header"><h3>Race ended - what next?</h3></div>
             <div class="modal-body">
                 <p>Results are saved in the score database.</p>
-                <p><b>Review results</b> - download this race (tick more races
+                ${allowReview ? `<p><b>Review results</b> - download this race (tick more races
                 for an end-of-day review), correct Code / Laps / FinishTime in
-                LibreOffice, then import the file back.</p>
+                LibreOffice, then import the file back.</p>` : ''}
                 <p><b>Race Abandoned</b> - wind dropped or the race was
                 abandoned: the status is saved in the score database (the
                 race still exports normally).</p>
                 <p><b>Reset for next race</b> - clear the sheet and carry on.</p>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-submit" id="rp-review">Review results</button>
+                ${allowReview ? '<button class="btn btn-submit" id="rp-review">Review results</button>' : ''}
                 <button class="btn" id="rp-abandoned">Race Abandoned</button>
                 <button class="btn" id="rp-reset">Reset for next race</button>
             </div>
         </div>`;
     document.body.appendChild(overlay);
-    overlay.querySelector('#rp-review').addEventListener('click', () => {
+    const reviewBtn = overlay.querySelector('#rp-review');
+    if (reviewBtn) reviewBtn.addEventListener('click', () => {
         overlay.remove();
         if (opts.onReview) opts.onReview(raceId);
     });
@@ -130,9 +136,10 @@ async function markRaceAbandoned(raceId) {
 /**
  * mode 'review': download ONE review CSV for the ticked races
  *                (/api/export-review-csv?race_ids=...).
- * mode 'export': Sailwave export; "Combine into one file" downloads a single
- *                CSV for all ticked races (?race_ids=a,b,c), otherwise one
- *                CSV per race as before.
+ * mode 'export': Sailwave export - two or more ticked races ALWAYS download
+ *                as ONE combined CSV (?race_ids=a,b,c, a single Sailwave
+ *                import); a single ticked race downloads its CSV (+ series
+ *                template) as before.
  * opts.preselect: race id to tick initially (e.g. the just-ended race).
  * Every race row also has an "abandoned" toggle (RO decision 2026-12-30:
  * a legitimate status - e.g. wind dropped). Abandoned races are labelled
@@ -166,12 +173,8 @@ async function openRacePicker(mode, opts) {
             <div class="modal-body" style="max-height: 50vh; overflow: auto;">
                 <p style="margin: 0 0 8px 0;">${isReview
                     ? 'Tick the races to review. The file downloads with RaceID/UID key columns - edit only <b>Code</b>, <b>Laps</b> and <b>FinishTime</b> in LibreOffice (blank cell = clear that field), save, then use "Import reviewed CSV".'
-                    : 'Tick the races to export. "Combine into one file" downloads a single Sailwave CSV covering all ticked races (one import in Sailwave).'}</p>
+                    : 'Tick the races to export. Two or more races download as <b>ONE combined Sailwave CSV</b> (a single import in Sailwave).'}</p>
                 ${isReview ? '' : `
-                <label style="display: flex; gap: 8px; align-items: center; padding: 4px 0 8px 0;">
-                    <input type="checkbox" id="rp-combine">
-                    <span>Combine into one file (one Sailwave import)</span>
-                </label>
                 <label style="display: flex; gap: 8px; align-items: center; padding: 4px 0 8px 0;">
                     <span>Format:</span>
                     <select id="rp-format">
@@ -232,18 +235,16 @@ async function openRacePicker(mode, opts) {
             return;
         }
         const fmt = overlay.querySelector('#rp-format').value;
-        const combine = overlay.querySelector('#rp-combine').checked;
         const byId = Object.fromEntries(races.map(r => [String(r.race_id), r]));
-        // Synchronous anchor clicks: stay inside this click's user activation
-        // so the browser does not block the downloads as "automatic".
-        if (combine) {
+        // RO decision 2026-12-30: two or more ticked races ALWAYS download as
+        // ONE combined Sailwave CSV (a single import) - never one file per race
+        if (ids.length > 1) {
             rpDownload(`/api/export-race-csv?race_ids=${ids.join(',')}&format=${fmt}`);
         } else {
-            for (const rid of ids) {
-                rpDownload(`/api/export-race-csv?race_id=${rid}&format=${fmt}`);
-                if (byId[rid] && byId[rid].series) {
-                    rpDownload(`/api/export-series-template?race_id=${rid}`);
-                }
+            const rid = ids[0];
+            rpDownload(`/api/export-race-csv?race_id=${rid}&format=${fmt}`);
+            if (byId[rid] && byId[rid].series) {
+                rpDownload(`/api/export-series-template?race_id=${rid}`);
             }
         }
         overlay.remove();
