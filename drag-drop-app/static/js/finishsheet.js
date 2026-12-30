@@ -93,6 +93,10 @@ async function initFinishSheet() {
     document.getElementById('btn-start-race').addEventListener('click', startRace);
     document.getElementById('btn-end-race').addEventListener('click', endRace);
     document.getElementById('btn-export-csv').addEventListener('click', exportRaceCsv);
+    // Step 2: end-of-day review + reviewed-CSV import (shared racepicker.js)
+    const btnReview = document.getElementById('btn-review');
+    if (btnReview) btnReview.addEventListener('click', () => openRacePicker('review', { preselect: state.race_id }));
+    wireImportReviewedButton('btn-import-reviewed', 'import-reviewed-file');
     document.getElementById('btn-step-back').addEventListener('click', stepBack);
     
     // Add refresh button handler
@@ -649,6 +653,13 @@ async function endRace() {
                 } catch (e) {
                     console.error('Auto export after End Race failed:', e);
                 }
+                // Step 2: End Race choice - Review or Reset (same behaviour
+                // on every End Race button, both pages). A race with no
+                // recorded results shows a plain "no results" note instead.
+                showEndRaceChoice(data.race_id, data.has_results, {
+                    onReview: (rid) => openRacePicker('review', { preselect: rid }),
+                    onReset: () => resetFinishSheetFlow(true)
+                });
             }
         }
         
@@ -666,6 +677,26 @@ async function endRace() {
     } catch (error) {
         console.error("Error ending race:", error);
     }
+}
+
+/**
+ * Reset the finish sheet for the next race (bug 22 flow, also used by the
+ * End Race choice modal's "Reset for next race" - skipConfirm there because
+ * the modal button is itself the confirmation).
+ */
+function resetFinishSheetFlow(skipConfirm) {
+    if (!skipConfirm && !confirm('Reset the finish sheet?\nThe sheet will be cleared and made ready for the next race.\nRecorded results are kept in the database.')) return;
+    fetch('/api/reset-finish-sheet', { method: 'POST' })
+        .then(res => {
+            if (res.ok) {
+                loadRegistryList();
+                loadAndRenderSailors();
+                // Reapply filters after resetting finish sheet
+                setTimeout(applyRegistryFilters, 100);
+            } else {
+                res.json().then(d => alert(d.message || 'Reset failed')).catch(() => {});
+            }
+        });
 }
 
 /**
@@ -688,72 +719,12 @@ function triggerDownload(url) {
 }
 
 /**
- * Export races to CSV (kanban "export to csv failed"): multi-select list of
- * previous races (name/date/race number from /api/races) so older results can
- * be re-exported for amendment in Sailwave. Each selected race downloads its
- * results CSV, plus the series-template CSV when its date has a series.
+ * Export races to CSV (kanban "export to csv failed"): the shared race
+ * picker (racepicker.js) - tick races, optionally combine into ONE Sailwave
+ * CSV. Per-race downloads keep the old behaviour.
  */
 async function exportRaceCsv() {
-    let races = [];
-    try {
-        const r = await fetch('/api/races');
-        const d = await r.json();
-        if (d.status === 'success') races = d.races;
-    } catch (e) {
-        console.error('Error loading race list:', e);
-    }
-    if (!races.length) {
-        alert('No races recorded yet - nothing to export.');
-        return;
-    }
-
-    const existing = document.querySelector('.modal-overlay');
-    if (existing) existing.remove();
-    const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay';
-    overlay.innerHTML = `
-        <div class="modal-box">
-            <div class="modal-header">
-                <h3>Export races to CSV</h3>
-                <button class="close-btn" id="export-close">✕</button>
-            </div>
-            <div class="modal-body" style="max-height: 50vh; overflow: auto;">
-                <label style="display: flex; gap: 8px; align-items: center; padding: 4px 0 8px 0;">
-                    <span>Format:</span>
-                    <select id="export-format">
-                        <option value="sailwave" selected>Sailwave import CSV (final)</option>
-                        <option value="full">Full CSV (club records)</option>
-                    </select>
-                </label>
-                ${races.map(r => `
-                    <label style="display: flex; gap: 8px; align-items: center; padding: 4px 0;">
-                        <input type="checkbox" class="export-race-cb" value="${r.race_id}" ${r.race_id === state.race_id ? 'checked' : ''}>
-                        <span>${escAttr(r.label)}${r.status === 'RUNNING' ? ' (running)' : ''}</span>
-                    </label>`).join('')}
-            </div>
-            <div class="modal-footer">
-                <button class="btn btn-submit" id="export-download">Download selected</button>
-            </div>
-        </div>`;
-    document.body.appendChild(overlay);
-    overlay.querySelector('#export-close').addEventListener('click', () => overlay.remove());
-    overlay.querySelector('#export-download').addEventListener('click', () => {
-        const cbs = [...overlay.querySelectorAll('.export-race-cb:checked')];
-        if (!cbs.length) { alert('Tick at least one race to export.'); return; }
-        const byId = Object.fromEntries(races.map(r => [String(r.race_id), r]));
-        const fmt = overlay.querySelector('#export-format').value;
-        // Synchronous anchor clicks: stay inside this click's user activation
-        // so the browser does not block the downloads as "automatic" (the
-        // fetch->blob->click after an await was silently blocked).
-        for (const cb of cbs) {
-            const rid = cb.value;
-            triggerDownload(`/api/export-race-csv?race_id=${rid}&format=${fmt}`);
-            if (byId[rid] && byId[rid].series) {
-                triggerDownload(`/api/export-series-template?race_id=${rid}`);
-            }
-        }
-        overlay.remove();
-    });
+    return openRacePicker('export', { preselect: state.race_id });
 }
 
 /**
@@ -967,20 +938,7 @@ async function initRegistrySidebar() {
     
     // Reset Finish Sheet button
     if (btnResetFinishSheet) {
-        btnResetFinishSheet.addEventListener('click', () => {
-            if (!confirm('Reset the finish sheet?\nThe sheet will be cleared and made ready for the next race.\nRecorded results are kept in the database.')) return;
-            fetch('/api/reset-finish-sheet', { method: 'POST' })
-                .then(res => {
-                    if (res.ok) {
-                        loadRegistryList();
-                        loadAndRenderSailors();
-                        // Reapply filters after resetting finish sheet
-                        setTimeout(applyRegistryFilters, 100);
-                    } else {
-                        res.json().then(d => alert(d.message || 'Reset failed')).catch(() => {});
-                    }
-                });
-        });
+        btnResetFinishSheet.addEventListener('click', () => resetFinishSheetFlow(false));
     }
     
     await loadRegistryList();

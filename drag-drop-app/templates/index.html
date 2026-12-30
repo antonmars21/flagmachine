@@ -29,6 +29,10 @@
             <button id="btn-stop" class="btn btn-red">🛑 Stop</button>
             <button id="btn-reset" class="btn btn-gray">🔄 Reset</button>
             <button id="btn-end-race" class="btn btn-endrace">🏁 End Race</button>
+            <button id="btn-review" class="btn btn-gray" title="End-of-day review: download a REVIEW CSV, correct Code/Laps/FinishTime in LibreOffice, import it back">📋 Review</button>
+            <button id="btn-import-reviewed" class="btn btn-gray" title="Import a reviewed CSV back into the score database">📤 Import reviewed</button>
+            <input type="file" id="import-reviewed-file" accept=".csv" style="display: none;">
+            <button id="btn-export-sailwave" class="btn btn-gray" title="Export race results for Sailwave (tick races, optionally combine into one file)">📥 Export for Sailwave</button>
             <button id="btn-sound" class="btn btn-gray" title="Countdown audio on/off">🔊 Sound On</button>
         </div>
 
@@ -158,6 +162,7 @@
         // or refreshing, instead of coming up empty.
         window.INITIAL_SEQUENCE = {{ state.sequence | tojson }};
     </script>
+    <script src="{{ url_for('static', filename='js/racepicker.js') }}"></script>
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>

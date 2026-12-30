@@ -344,6 +344,7 @@ def _race_ordinal_of_day(race_id, race_date):
             UNION ALL
             SELECT race_id, start_time FROM race_open_starts
         ) s ON s.race_id = r.race_id
+        WHERE r.excluded = 0
         GROUP BY r.race_id
     ''')
     same_day = []
@@ -385,6 +386,7 @@ def _series_race_number(race_id):
             UNION ALL
             SELECT race_id, start_time FROM race_open_starts
         ) s ON s.race_id = r.race_id
+        WHERE r.excluded = 0
         GROUP BY r.race_id
     ''')
     same_series = []
@@ -514,6 +516,14 @@ def init_finishsheet_tables():
     rs_columns = [col[1] for col in c.fetchall()]
     if 'code' not in rs_columns:
         c.execute('ALTER TABLE race_sailors ADD COLUMN code TEXT')
+
+    # Backward-compat: add excluded column if races pre-existed without it
+    # (step 2: abandoned/false-start races are excluded from race numbering
+    # and from exports)
+    c.execute("PRAGMA table_info(races)")
+    r_columns = [col[1] for col in c.fetchall()]
+    if 'excluded' not in r_columns:
+        c.execute('ALTER TABLE races ADD COLUMN excluded INTEGER DEFAULT 0')
     
     c.execute('''CREATE TABLE IF NOT EXISTS lap_records (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1916,11 +1926,22 @@ def end_race():
     
     _end_race_internal()
     app_state['status'] = 'ENDED'
-    
+
+    # Step 2: the End Race choice modal needs to know whether anything was
+    # captured (laps or finishes) - a race with no results shows a
+    # "no results recorded" note instead of the Review/Reset choice.
+    race_id = app_state.get('race_id')
+    conn = get_db_connection()
+    c = conn.cursor()
+    laps = c.execute('SELECT COUNT(*) FROM lap_records WHERE race_id = ?', (race_id,)).fetchone()[0]
+    finishes = c.execute('SELECT COUNT(*) FROM race_sailors WHERE race_id = ? AND finish_time IS NOT NULL', (race_id,)).fetchone()[0]
+    conn.close()
+
     return jsonify({
         "status": "success",
-        "race_id": app_state.get('race_id'),
-        "race_end_timestamp": app_state.get('race_end_timestamp')
+        "race_id": race_id,
+        "race_end_timestamp": app_state.get('race_end_timestamp'),
+        "has_results": (laps + finishes) > 0
     })
 
 @app.route('/api/reset-race', methods=['POST'])
@@ -2002,6 +2023,7 @@ def build_series_template_csv(series_name, current_race_id):
             UNION ALL
             SELECT race_id, start_time FROM race_open_starts
         ) s ON s.race_id = r.race_id
+        WHERE r.excluded = 0
         GROUP BY r.race_id
         ORDER BY st
     ''')
@@ -2091,34 +2113,55 @@ def _resolve_export_race_id(requested=None):
         conn.close()
 
 
-@app.route('/api/export-race-csv')
-def export_race_csv():
-    """Export current/last race as CSV. DEFAULT format ('sailwave') is the
-    Sailwave File+Import Race Results layout (sailwave.com 'How do I import a
-    list of race results'): RaceNo, Class, SailNo, HelmName, Start, Finish,
-    Laps, Code plus RaceName/PublishedRaceDate/PublishedRaceTime (Sailwave
-    >= 2.28.9; the club runs 2.38.02). Times are HH:MM:SS and Sailwave
-    calculates elapsed itself. ?format=full keeps the previous club-record
-    layout (Fleet, Class, ..., Series, Race, StartTime ISO, Elapsed,
-    LapTimes); ?format=detailed keeps the legacy human-readable layout.
-    RaceNo comes from the calendar day's label list ('A Series (4, 5, 6)
-    club racing') when present, else the series-continuous number. The
-    filename is named by the regatta/series matched from the HYC race
-    calendar by the race date; without a calendar match it falls back to
-    race_<id>_results.csv. ?race_id=N exports a specific past race. ALWAYS a
-    plain CSV download - never a ZIP (kanban "export to csv failed"); the
-    series template is its own endpoint."""
-    import csv
-    import io
-    from flask import Response
+# ---------- CSV export helpers (shared by single + combined downloads) ------
 
-    race_id = _resolve_export_race_id(request.args.get('race_id', type=int))
-    if not race_id:
-        return jsonify({"status": "error", "message": "No race to export"}), 400
-    
-    conn = get_db_connection()
-    c = conn.cursor()
-    
+def _fmt_elapsed(finish_iso, start_iso):
+    """Elapsed sail time as mm:ss.s (club convention, e.g. '32:56.3')."""
+    if not finish_iso or not start_iso:
+        return ''
+    try:
+        secs = (datetime.fromisoformat(finish_iso) - datetime.fromisoformat(start_iso)).total_seconds()
+    except ValueError:
+        return ''
+    if secs < 0:
+        secs = 0
+    return f'{int(secs) // 60:02d}:{secs % 60:04.1f}'
+
+
+def _fmt_clock(iso):
+    """Timestamps as a 24h clock (HH:MM:SS) - raw ISO strings with
+    microseconds are hard to read for the scorers."""
+    try:
+        return datetime.fromisoformat(iso).strftime('%H:%M:%S')
+    except (ValueError, TypeError):
+        return iso or ''
+
+
+def _compute_result_code(start_iso, lap_count, finish_iso):
+    """Sailwave result code (Race_code_rules.md, RO clarification
+    2026-12-30): finished -> blank; no finish with 1+ recorded laps -> DNF;
+    no finish with 0 recorded laps -> DNS (signed on but did not start)."""
+    if finish_iso:
+        return ''
+    if lap_count and lap_count > 0:
+        return 'DNF'
+    return 'DNS'
+
+
+def _export_laps_value(lap_count, finish_iso):
+    """Laps for export: a sailor who finished always gets at least 1 -
+    finishing at the end of lap 1 currently records lap_count 0 (kanban
+    'lap count 0 on finish'). Export-time fix until the recording logic
+    itself is corrected; non-finishers keep their recorded count."""
+    laps = lap_count or 0
+    if finish_iso and laps < 1:
+        return 1
+    return laps
+
+
+def _gather_race_export(c, race_id):
+    """Collect everything the CSV formats need for one race: the sailor
+    rows, the open/first start fallback and the lap times by uid."""
     c.execute('''
         SELECT s.uid, bc.class_name, s.boat_class, s.sail_no, s.short_name,
                s.sailor_name, s.handicap,
@@ -2135,11 +2178,8 @@ def export_race_csv():
         ORDER BY rcs.sequence_number, bc.class_name, s.sail_no
     ''', (race_id,))
     rows = c.fetchall()
-    
-    # Get lap times for all sailors in this race
     # Open-category sailors have no class start row - their start is the open
-    # start (class_id NULL in race_class_starts), or the race's first start
-    # when no open flag was used
+    # start, or the race's first start when no open flag was used
     c.execute('''SELECT start_time, sequence_number FROM race_open_starts
                  WHERE race_id = ? ORDER BY start_time LIMIT 1''', (race_id,))
     open_start = c.fetchone()
@@ -2148,158 +2188,232 @@ def export_race_csv():
                      WHERE race_id = ? ORDER BY start_time LIMIT 1''', (race_id,))
         open_start = c.fetchone()
     c.execute('SELECT uid, lap_number, timestamp FROM lap_records WHERE race_id = ? ORDER BY uid, lap_number', (race_id,))
-    lap_records = c.fetchall()
-    conn.close()
-    
-    # Organize lap times by uid
     lap_times_by_uid = {}
-    for lr in lap_records:
-        uid = lr['uid']
-        if uid not in lap_times_by_uid:
-            lap_times_by_uid[uid] = []
-        lap_times_by_uid[uid].append(lr['timestamp'])
-    
-    def fmt_elapsed(finish_iso, start_iso):
-        """Elapsed sail time as mm:ss.s (club convention, e.g. '32:56.3')."""
-        if not finish_iso or not start_iso:
-            return ''
+    for lr in c.fetchall():
+        lap_times_by_uid.setdefault(lr['uid'], []).append(lr['timestamp'])
+    return {'rows': rows, 'open_start': open_start, 'lap_times_by_uid': lap_times_by_uid}
+
+
+def _race_start_fallback(data, row):
+    """A sailor's start: their class start, else the open/first start."""
+    return row['class_start_time'] or (data['open_start']['start_time'] if data['open_start'] else '')
+
+
+def _effective_code(data, row, start, finish):
+    """Export code: automatic codes (blank/DNS/DNF) are recomputed from
+    current data so rule changes never leave stale values; a stored code
+    outside the automatic set (e.g. DSQ marked by the RO) is respected."""
+    stored = row['code'] or ''
+    return stored if stored not in ('', 'DNS', 'DNF') \
+        else _compute_result_code(start, row['lap_count'], finish)
+
+
+def _write_detailed_rows(writer, data, regatta):
+    """Legacy human-readable layout rows (header written by the caller)."""
+    open_start = data['open_start']
+    for row in data['rows']:
+        uid = row['uid']
+        lap_times = data['lap_times_by_uid'].get(uid, [])
+        lap_times_str = '; '.join(_fmt_clock(t) for t in lap_times) if lap_times else ''
+        row_start = _race_start_fallback(data, row)
+        writer.writerow([
+            regatta or '',
+            row['sequence_number'] if row['sequence_number'] is not None else ((open_start['sequence_number'] if open_start else '') or ''),
+            row['class_name'] or 'Unknown',
+            row['short_name'],
+            row['sail_no'],
+            row_start,
+            row['lap_count'],
+            lap_times_str,
+            row['finish_time'] or '',
+            row['race_end_time'] or '',
+            _compute_result_code(row_start, row['lap_count'], row['finish_time'])
+        ])
+
+
+def _write_full_rows(writer, data, regatta, race_label):
+    """Previous club-record layout rows (header written by the caller)."""
+    for row in data['rows']:
+        uid = row['uid']
+        start = _race_start_fallback(data, row)
+        fleet = row['class_name'] or row['boat_class'] or 'Open'
+        lap_times = '; '.join(_fmt_clock(t) for t in data['lap_times_by_uid'].get(uid, []))
+        writer.writerow([
+            fleet,
+            fleet,
+            row['sail_no'],
+            row['sailor_name'] or row['short_name'],
+            row['handicap'] if row['handicap'] is not None else '',
+            regatta or '',
+            race_label,
+            start,
+            row['finish_time'] or '',
+            _fmt_elapsed(row['finish_time'], start),
+            _export_laps_value(row['lap_count'], row['finish_time']),
+            lap_times,
+            _compute_result_code(start, row['lap_count'], row['finish_time'])
+        ])
+
+
+def _write_sailwave_rows(writer, data, race_number, race_date):
+    """Sailwave File+Import Race Results rows (header written by the caller).
+    Times HH:MM:SS; Sailwave calculates elapsed itself."""
+    rows = data['rows']
+    starts = [_race_start_fallback(data, r) for r in rows]
+    starts = [s for s in starts if s]
+    race_start = min(starts) if starts else ''
+    for row in rows:
+        start = _race_start_fallback(data, row)
+        finish = row['finish_time'] or ''
+        fleet = row['class_name'] or row['boat_class'] or 'Open'
+        writer.writerow([
+            race_number,
+            fleet,
+            row['sail_no'],
+            row['sailor_name'] or row['short_name'],
+            _fmt_clock(start),
+            _fmt_clock(finish),
+            _export_laps_value(row['lap_count'], finish),
+            _effective_code(data, row, start, finish),
+            f'Race {race_number}',
+            race_date.strftime('%d/%m/%Y'),
+            _fmt_clock(race_start),
+        ])
+
+
+def _parse_race_ids_arg():
+    """Race ids from ?race_ids=a,b,c (combined download) or ?race_id=N.
+    Returns None on a malformed race_ids parameter, [] when neither
+    parameter is present (caller then applies its default resolution)."""
+    raw = request.args.get('race_ids')
+    if raw is not None:
         try:
-            secs = (datetime.fromisoformat(finish_iso) - datetime.fromisoformat(start_iso)).total_seconds()
+            ids = [int(x) for x in raw.split(',') if x.strip()]
         except ValueError:
-            return ''
-        if secs < 0:
-            secs = 0
-        return f'{int(secs) // 60:02d}:{secs % 60:04.1f}'
+            return None
+        return ids
+    rid = request.args.get('race_id', type=int)
+    return [rid] if rid else []
 
-    def fmt_clock(iso):
-        """Lap/capture timestamps as a 24h clock (HH:MM:SS) for the
-        human-readable sheet - raw ISO strings with microseconds are hard
-        to read for the scorers."""
-        try:
-            return datetime.fromisoformat(iso).strftime('%H:%M:%S')
-        except (ValueError, TypeError):
-            return iso or ''
 
-    def compute_code(start_iso, lap_count, finish_iso):
-        """Sailwave result code (Race_code_rules.md, RO clarification
-        2026-12-30): finished -> blank; no finish with 1+ recorded laps ->
-        DNF; no finish with 0 recorded laps -> DNS (signed on but did not
-        start). The start time no longer gates the code - 0 laps means the
-        boat did not start, per the RO."""
-        if finish_iso:
-            return ''
-        if lap_count and lap_count > 0:
-            return 'DNF'
-        return 'DNS'
+def _ordered_race_ids(c, race_ids):
+    """Validate ids exist, drop excluded races (step 2: abandoned/false
+    starts), and order combined downloads by earliest start. Returns
+    (ordered_ids, error_response_or_None)."""
+    placeholders = ','.join('?' * len(race_ids))
+    known = {r[0] for r in c.execute(
+        f'SELECT race_id FROM races WHERE race_id IN ({placeholders})', race_ids)}
+    unknown = [r for r in race_ids if r not in known]
+    if unknown:
+        return None, (jsonify({"status": "error", "message": f'Unknown race id(s): {unknown}'}), 400)
+    excluded = {r[0] for r in c.execute(
+        f'SELECT race_id FROM races WHERE race_id IN ({placeholders}) AND excluded = 1', race_ids)}
+    if len(race_ids) == 1 and excluded:
+        return None, (jsonify({"status": "error",
+                               "message": 'Race is marked excluded (abandoned/false start) - nothing to export'}), 400)
+    race_ids = [r for r in race_ids if r not in excluded]
+    if not race_ids:
+        return None, (jsonify({"status": "error", "message": 'All selected races are marked excluded'}), 400)
+    if len(race_ids) > 1:
+        ph = ','.join('?' * len(race_ids))
+        starts = {r[0]: (r[1] or '') for r in c.execute(
+            f'''SELECT race_id, MIN(start_time) FROM (
+                    SELECT race_id, start_time FROM race_class_starts WHERE race_id IN ({ph})
+                    UNION ALL SELECT race_id, start_time FROM race_open_starts WHERE race_id IN ({ph}))
+                 GROUP BY race_id''', race_ids + race_ids)}
+        race_ids.sort(key=lambda r: (starts.get(r) or '9999', r))
+    return race_ids, None
 
-    def export_laps(lap_count, finish_iso):
-        """Laps for export: a sailor who finished always gets at least 1 -
-        finishing at the end of lap 1 currently records lap_count 0 (kanban
-        'lap count 0 on finish'). Export-time fix until the recording logic
-        itself is corrected; non-finishers keep their recorded count."""
-        laps = lap_count or 0
-        if finish_iso and laps < 1:
-            return 1
-        return laps
 
-    race_date = _race_date(race_id)
-    regatta = get_calendar_event_for_date(race_date)
+def _combined_export_filename(infos):
+    """Filename for a multi-race download. infos: list of (regatta, date, number)."""
+    regattas = {i[0] for i in infos}
+    dates = [i[1] for i in infos]
+    numbers = sorted(i[2] for i in infos if i[2] is not None)
+    if len(regattas) == 1 and len(set(dates)) == 1:
+        regatta = infos[0][0] or 'races'
+        rng = f'R{numbers[0]}-R{numbers[-1]} ' if numbers else ''
+        return f'{regatta} {dates[0].strftime("%d-%m-%Y")} {rng}combined.csv'
+    if len(regattas) == 1:
+        regatta = infos[0][0] or 'races'
+        return (f'{regatta} {len(infos)} races '
+                f'{min(dates).strftime("%d-%m-%Y")} to {max(dates).strftime("%d-%m-%Y")}.csv')
+    return f'{len(infos)} races combined {min(dates).strftime("%d-%m-%Y")}.csv'
+
+
+@app.route('/api/export-race-csv')
+def export_race_csv():
+    """Export current/last race as CSV. DEFAULT format ('sailwave') is the
+    Sailwave File+Import Race Results layout (sailwave.com 'How do I import a
+    list of race results'): RaceNo, Class, SailNo, HelmName, Start, Finish,
+    Laps, Code plus RaceName/PublishedRaceDate/PublishedRaceTime (Sailwave
+    >= 2.28.9; the club runs 2.38.02). Times are HH:MM:SS and Sailwave
+    calculates elapsed itself. ?format=full keeps the previous club-record
+    layout (Fleet, Class, ..., Series, Race, StartTime ISO, Elapsed,
+    LapTimes); ?format=detailed keeps the legacy human-readable layout.
+    RaceNo comes from the calendar day's label list ('A Series (4, 5, 6)
+    club racing') when present, else the series-continuous number. The
+    filename is named by the regatta/series matched from the HYC race
+    calendar by the race date; without a calendar match it falls back to
+    race_<id>_results.csv. ?race_id=N exports a specific past race;
+    ?race_ids=a,b,c downloads ONE combined CSV for several races (step 2:
+    header once, races in earliest-start order, RaceNo per race, excluded
+    races skipped). ALWAYS a
+    plain CSV download - never a ZIP (kanban "export to csv failed"); the
+    series template is its own endpoint."""
+    import csv
+    import io
+    from flask import Response
+
+    fmt = request.args.get('format') or 'sailwave'
+    race_ids = _parse_race_ids_arg()
+    if race_ids is None:
+        return jsonify({"status": "error", "message": "Bad race_ids parameter"}), 400
+    if not race_ids:
+        # No explicit ids: current/last race resolution (existing behaviour)
+        race_id = _resolve_export_race_id(request.args.get('race_id', type=int))
+        race_ids = [race_id] if race_id else []
+    if not race_ids:
+        return jsonify({"status": "error", "message": "No race to export"}), 400
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    race_ids, err = _ordered_race_ids(c, race_ids)
+    if err:
+        conn.close()
+        return err
     
     output = io.StringIO()
     writer = csv.writer(output)
-    
-    fmt = request.args.get('format') or 'sailwave'
     if fmt == 'detailed':
-        # Legacy human-readable layout (club record keeping)
         writer.writerow(['Series', 'Sequence', 'Class', 'Sailor', 'Sail No', 'Start Time', 'Laps', 'Lap Times', 'Finish Time', 'Race End Time', 'Code'])
-        for row in rows:
-            uid = row['uid']
-            lap_times = lap_times_by_uid.get(uid, [])
-            lap_times_str = '; '.join(fmt_clock(t) for t in lap_times) if lap_times else ''
-            row_start = row['class_start_time'] or (open_start['start_time'] if open_start else '')
-            writer.writerow([
-                regatta or '',
-                row['sequence_number'] if row['sequence_number'] is not None else ((open_start['sequence_number'] if open_start else '') or ''),
-                row['class_name'] or 'Unknown',
-                row['short_name'],
-                row['sail_no'],
-                row_start,
-                row['lap_count'],
-                lap_times_str,
-                row['finish_time'] or '',
-                row['race_end_time'] or '',
-                compute_code(row_start, row['lap_count'], row['finish_time'])
-            ])
-        filename = f"race_{race_id}_results.csv"
     elif fmt == 'full':
-        # Previous club-record layout (feature 7). Series = the calendar-
-        # matched series/regatta name (blank when the race date has no
-        # calendar event); Race = the stable race identifier; LapTimes = the
-        # 24h clock of every recorded lap. Code = Sailwave result code
-        # (DNS/DNF per Race_code_rules.md).
-        writer.writerow(['Fleet', 'Class', 'SailNo', 'HelmName', 'Handicap',
-                         'Series', 'Race', 'StartTime', 'FinishTime', 'Elapsed',
-                         'Laps', 'LapTimes', 'Code'])
-        series_name = regatta or ''
-        race_number = _export_race_number(race_id, race_date)
-        race_label = f'Race {race_number}'
-        for row in rows:
-            uid = row['uid']
-            start = row['class_start_time'] or (open_start['start_time'] if open_start else '')
-            fleet = row['class_name'] or row['boat_class'] or 'Open'
-            lap_times = '; '.join(fmt_clock(t) for t in lap_times_by_uid.get(uid, []))
-            writer.writerow([
-                fleet,
-                fleet,
-                row['sail_no'],
-                row['sailor_name'] or row['short_name'],
-                row['handicap'] if row['handicap'] is not None else '',
-                series_name,
-                race_label,
-                start,
-                row['finish_time'] or '',
-                fmt_elapsed(row['finish_time'], start),
-                export_laps(row['lap_count'], row['finish_time']),
-                lap_times,
-                compute_code(start, row['lap_count'], row['finish_time'])
-            ])
-        filename = _export_filename(regatta, race_id, race_date, race_number)
+        writer.writerow(['Fleet', 'Class', 'SailNo', 'HelmName', 'Handicap', 'Series', 'Race', 'StartTime', 'FinishTime', 'Elapsed', 'Laps', 'LapTimes', 'Code'])
     else:
-        # DEFAULT 'sailwave' format: the Sailwave File+Import Race Results
-        # CSV. Times HH:MM:SS; Sailwave calculates elapsed itself, so there
-        # is no Elapsed column. Code: automatic codes (blank/DNS/DNF) are
-        # always recomputed from current data so rule changes never leave
-        # stale values; a stored code OUTSIDE the automatic set (e.g. DSQ
-        # marked by the RO in the future review step) is respected.
-        writer.writerow(['RaceNo', 'Class', 'SailNo', 'HelmName', 'Start',
-                         'Finish', 'Laps', 'Code', 'RaceName',
-                         'PublishedRaceDate', 'PublishedRaceTime'])
-        race_number = _export_race_number(race_id, race_date)
-        starts = [r['class_start_time'] or (open_start['start_time'] if open_start else '')
-                  for r in rows]
-        starts = [s for s in starts if s]
-        race_start = min(starts) if starts else ''
-        for row in rows:
-            start = row['class_start_time'] or (open_start['start_time'] if open_start else '')
-            finish = row['finish_time'] or ''
-            fleet = row['class_name'] or row['boat_class'] or 'Open'
-            stored = row['code'] or ''
-            code = stored if stored not in ('', 'DNS', 'DNF') \
-                else compute_code(start, row['lap_count'], finish)
-            writer.writerow([
-                race_number,
-                fleet,
-                row['sail_no'],
-                row['sailor_name'] or row['short_name'],
-                fmt_clock(start),
-                fmt_clock(finish),
-                export_laps(row['lap_count'], finish),
-                code,
-                f'Race {race_number}',
-                race_date.strftime('%d/%m/%Y'),
-                fmt_clock(race_start),
-            ])
-        filename = _export_filename(regatta, race_id, race_date, race_number)
+        writer.writerow(['RaceNo', 'Class', 'SailNo', 'HelmName', 'Start', 'Finish', 'Laps', 'Code', 'RaceName', 'PublishedRaceDate', 'PublishedRaceTime'])
+    infos = []
+    for rid in race_ids:
+        data = _gather_race_export(c, rid)
+        race_date = _race_date(rid)
+        regatta = get_calendar_event_for_date(race_date)
+        race_number = _export_race_number(rid, race_date)
+        infos.append((regatta, race_date, race_number))
+        if fmt == 'detailed':
+            _write_detailed_rows(writer, data, regatta)
+        elif fmt == 'full':
+            _write_full_rows(writer, data, regatta, f'Race {race_number}')
+        else:
+            _write_sailwave_rows(writer, data, race_number, race_date)
+    conn.close()
+
+    if len(race_ids) == 1:
+        regatta, race_date, race_number = infos[0]
+        if fmt == 'detailed':
+            filename = f"race_{race_ids[0]}_results.csv"
+        else:
+            filename = _export_filename(regatta, race_ids[0], race_date, race_number)
+    else:
+        filename = _combined_export_filename(infos)
     
     csv_data = output.getvalue()
 
@@ -2318,6 +2432,243 @@ def export_race_csv():
         # races with plain race_<id>_results.csv names worked).
         headers={'Content-Disposition': f'attachment; filename="{filename}"'}
     )
+
+
+@app.route('/api/races/<int:race_id>/excluded', methods=['POST'])
+def set_race_excluded(race_id):
+    """Step 2: mark/unmark a race as excluded (abandoned or false start).
+    Excluded races are skipped by race numbering and by every export."""
+    payload = request.get_json(silent=True) or {}
+    excluded = 1 if payload.get('excluded') else 0
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute('SELECT race_id FROM races WHERE race_id = ?', (race_id,))
+    if not c.fetchone():
+        conn.close()
+        return jsonify({"status": "error", "message": "Unknown race"}), 404
+    c.execute('UPDATE races SET excluded = ? WHERE race_id = ?', (excluded, race_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"status": "success", "race_id": race_id, "excluded": bool(excluded)})
+
+
+REVIEW_HEADER = ['RaceID', 'UID', 'Fleet', 'Class', 'SailNo', 'HelmName', 'Handicap',
+                 'Series', 'Race', 'StartTime', 'FinishTime', 'Elapsed', 'Laps',
+                 'LapTimes', 'Code']
+
+
+@app.route('/api/export-review-csv')
+def export_review_csv():
+    """Step 2 review round-trip, part 1: download ONE review CSV for the
+    picked races (?race_ids=a,b,c). Key columns RaceID/UID come first; the
+    Code / Laps / FinishTime columns show the RAW database values so the RO
+    edits exactly what will be written back (a no-op round-trip changes
+    nothing). Times are HH:MM:SS text. The RO edits only Code / Laps /
+    FinishTime in LibreOffice and uploads the file to
+    /api/import-reviewed-csv."""
+    import csv
+    import io
+    from flask import Response
+    race_ids = _parse_race_ids_arg()
+    if race_ids is None or not race_ids:
+        return jsonify({"status": "error", "message": "Pick at least one race to review"}), 400
+    conn = get_db_connection()
+    c = conn.cursor()
+    race_ids, err = _ordered_race_ids(c, race_ids)
+    if err:
+        conn.close()
+        return err
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(REVIEW_HEADER)
+    infos = []
+    for rid in race_ids:
+        data = _gather_race_export(c, rid)
+        race_date = _race_date(rid)
+        regatta = get_calendar_event_for_date(race_date)
+        race_number = _export_race_number(rid, race_date)
+        infos.append((regatta, race_date, race_number))
+        for row in data['rows']:
+            start = _race_start_fallback(data, row)
+            finish = row['finish_time'] or ''
+            fleet = row['class_name'] or row['boat_class'] or 'Open'
+            lap_times = '; '.join(_fmt_clock(t) for t in data['lap_times_by_uid'].get(row['uid'], []))
+            writer.writerow([
+                rid,
+                row['uid'],
+                fleet,
+                fleet,
+                row['sail_no'],
+                row['sailor_name'] or row['short_name'],
+                row['handicap'] if row['handicap'] is not None else '',
+                regatta or '',
+                f'Race {race_number}',
+                _fmt_clock(start),
+                _fmt_clock(finish),
+                _fmt_elapsed(finish, start),
+                row['lap_count'] if row['lap_count'] is not None else 0,
+                lap_times,
+                row['code'] or '',
+            ])
+    conn.close()
+
+    if len(infos) == 1:
+        regatta, race_date, _ = infos[0]
+        filename = f"{regatta or 'race'} {race_date.strftime('%d-%m-%Y')} REVIEW.csv"
+    else:
+        dates = [i[1] for i in infos]
+        filename = f"REVIEW {len(infos)} races {min(dates).strftime('%d-%m-%Y')}.csv"
+    return Response(
+        output.getvalue(),
+        mimetype='text/csv',
+        headers={'Content-Disposition': f'attachment; filename="{filename}"'}
+    )
+
+
+# Result codes the RO may type into the review CSV (Sailwave / RRS codes,
+# case-insensitive; blank clears the code)
+REVIEW_CODE_CANON = {c.upper(): c for c in [
+    'DNS', 'DNF', 'DSQ', 'OCS', 'RET', 'RDG', 'RDGa', 'RDGb', 'NSC', 'BFD',
+    'UFD', 'ZFP', 'SCP', 'DNC', 'DNE', 'DGM', 'DPI', 'OOD']}
+
+
+def _parse_review_time(value, race_date):
+    """Parse a reviewed FinishTime cell -> ISO datetime string, or None for
+    a blank cell (blank = clear the finish). Accepts HH:MM:SS(.f), h:mm:ss
+    AM/PM, HH:MM and full ISO timestamps."""
+    v = (value or '').strip()
+    if not v:
+        return None
+    try:
+        return datetime.fromisoformat(v).isoformat()
+    except ValueError:
+        pass
+    for fmt in ('%H:%M:%S.%f', '%H:%M:%S', '%I:%M:%S %p', '%H:%M', '%I:%M %p'):
+        try:
+            t = datetime.strptime(v.upper(), fmt).time()
+            return datetime.combine(race_date, t).isoformat()
+        except ValueError:
+            continue
+    raise ValueError(f'cannot parse time {value!r} (use HH:MM:SS)')
+
+
+@app.route('/api/import-reviewed-csv', methods=['POST'])
+def import_reviewed_csv():
+    """Step 2 review round-trip, part 2: write an edited review CSV back to
+    score.db. ALL-OR-NOTHING: the whole file is validated first; any bad row
+    aborts with a list of errors and NOTHING is written. Writable fields per
+    row (keyed by RaceID + UID): Code (whitelisted, case-insensitive, blank
+    clears), Laps (whole number >= 0, blank = 0), FinishTime (HH:MM:SS etc.,
+    blank clears). Rows absent from the file are unchanged; every other
+    column is ignored. Finish times compare at second precision so a no-op
+    round-trip writes nothing."""
+    import csv
+    import io
+    raw = request.get_data().decode('utf-8-sig', errors='replace')
+    try:
+        rows = [r for r in csv.reader(io.StringIO(raw))
+                if any((cell or '').strip() for cell in r)]
+    except csv.Error as e:
+        return jsonify({"status": "error", "message": f'CSV parse error: {e}'}), 400
+    if not rows:
+        return jsonify({"status": "error", "message": "Empty file"}), 400
+    header = [h.strip() for h in rows[0]]
+    lower = [h.lower() for h in header]
+    needed = ['raceid', 'uid', 'code', 'laps', 'finishtime']
+    missing = [n for n in needed if n not in lower]
+    if missing:
+        return jsonify({"status": "error",
+                        "message": f'Missing required column(s): {", ".join(missing)}. '
+                                   'Use the Review CSV download as the template.'}), 400
+    idx = {n: lower.index(n) for n in needed}
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    errors = []
+    planned = []  # (race_id, uid, code, laps, finish_write, changes)
+    for lineno, row in enumerate(rows[1:], start=2):
+        row = list(row) + [''] * (len(header) - len(row))
+
+        def cell(name):
+            i = idx[name]
+            return (row[i] or '').strip() if i < len(row) else ''
+
+        try:
+            rid = int(cell('raceid'))
+        except ValueError:
+            errors.append(f'line {lineno}: RaceID {cell("raceid")!r} is not a number')
+            continue
+        uid = cell('uid')
+        if not uid:
+            errors.append(f'line {lineno}: UID is blank')
+            continue
+        if not c.execute('SELECT 1 FROM races WHERE race_id = ?', (rid,)).fetchone():
+            errors.append(f'line {lineno}: unknown RaceID {rid}')
+            continue
+        rs = c.execute('''SELECT lap_count, finish_time, code FROM race_sailors
+                          WHERE race_id = ? AND uid = ?''', (rid, uid)).fetchone()
+        if not rs:
+            errors.append(f'line {lineno}: sailor {uid} is not in race {rid}')
+            continue
+        code_raw = cell('code')
+        if code_raw and code_raw.upper() not in REVIEW_CODE_CANON:
+            errors.append(f'line {lineno}: unknown code {code_raw!r} '
+                          f'(allowed: blank or {", ".join(sorted(REVIEW_CODE_CANON.values()))})')
+            continue
+        code = REVIEW_CODE_CANON.get(code_raw.upper(), '') if code_raw else ''
+        laps_raw = cell('laps')
+        if laps_raw == '':
+            laps = 0
+        else:
+            try:
+                laps = int(laps_raw)
+                if laps < 0:
+                    raise ValueError
+            except ValueError:
+                errors.append(f'line {lineno}: Laps {laps_raw!r} is not a whole number >= 0')
+                continue
+        try:
+            finish_iso = _parse_review_time(cell('finishtime'), _race_date(rid))
+        except ValueError as e:
+            errors.append(f'line {lineno}: {e}')
+            continue
+
+        cur_laps = rs['lap_count'] or 0
+        cur_finish = rs['finish_time']
+        cur_code = rs['code'] or ''
+        changes = []
+        if code != cur_code:
+            changes.append(f'Code {cur_code or "(blank)"} -> {code or "(blank)"}')
+        if laps != cur_laps:
+            changes.append(f'Laps {cur_laps} -> {laps}')
+        new_clock = _fmt_clock(finish_iso) if finish_iso else ''
+        cur_clock = _fmt_clock(cur_finish) if cur_finish else ''
+        if new_clock != cur_clock:
+            changes.append(f'FinishTime {cur_clock or "(blank)"} -> {new_clock or "(blank)"}')
+            finish_write = finish_iso
+        else:
+            finish_write = cur_finish  # unchanged clock time: keep original ISO
+        if changes:
+            planned.append((rid, uid, code, laps, finish_write, changes))
+
+    if errors:
+        conn.close()
+        return jsonify({"status": "error",
+                        "message": f'{len(errors)} row(s) invalid - nothing was written. Fix the file and import again.',
+                        "errors": errors[:25]}), 400
+    with conn:
+        for rid, uid, code, laps, finish_write, _ in planned:
+            c.execute('''UPDATE race_sailors SET code = ?, lap_count = ?, finish_time = ?
+                         WHERE race_id = ? AND uid = ?''',
+                      (code, laps, finish_write, rid, uid))
+    conn.close()
+    return jsonify({
+        "status": "success",
+        "updated": len(planned),
+        "changes": [{'race_id': rid, 'uid': uid, 'changes': ch}
+                    for rid, uid, _, _, _, ch in planned][:50]
+    })
 
 
 @app.route('/api/export-series-template')
@@ -2355,7 +2706,7 @@ def list_races():
     older race names/dates/numbers for amendment in Sailwave). Newest first."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('SELECT race_id, start_time, end_time, status FROM races ORDER BY race_id DESC LIMIT 100')
+    c.execute('SELECT race_id, start_time, end_time, status, excluded FROM races ORDER BY race_id DESC LIMIT 100')
     rows = c.fetchall()
     conn.close()
     out = []
@@ -2364,10 +2715,14 @@ def list_races():
         race_date = _race_date(rid)
         series = get_calendar_event_for_date(race_date) or ''
         number = _export_race_number(rid, race_date)
+        excluded = bool(r['excluded'])
         label = f'Race {number} - {series or "no series"} - {race_date.strftime("%d-%m-%Y")} (#{rid})'
+        if excluded:
+            label = '[EXCLUDED] ' + label
         out.append({
             'race_id': rid,
             'status': r['status'],
+            'excluded': excluded,
             'date': race_date.isoformat(),
             'end_time': r['end_time'],
             'series': series,

@@ -485,12 +485,27 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.status === 'success' && data.race_id) {
                 triggerDownload(`/api/export-race-csv?race_id=${data.race_id}`);
                 triggerDownload(`/api/export-series-template?race_id=${data.race_id}`);
+                // Step 2: End Race choice - Review or Reset (same behaviour
+                // on every End Race button, both pages). A race with no
+                // recorded results shows a plain "no results" note instead.
+                showEndRaceChoice(data.race_id, data.has_results, {
+                    onReview: (rid) => openRacePicker('review', { preselect: rid }),
+                    onReset: () => document.getElementById('btn-reset').click()
+                });
             }
         } catch (e) {
             console.error('Auto export after End Race failed:', e);
         }
         updateStatusBadge('ENDED');
     });
+
+    // Step 2: end-of-day review + reviewed-CSV import + Sailwave export
+    // (shared race picker in racepicker.js)
+    const btnReview = document.getElementById('btn-review');
+    if (btnReview) btnReview.addEventListener('click', () => openRacePicker('review'));
+    wireImportReviewedButton('btn-import-reviewed', 'import-reviewed-file');
+    const btnExportSailwave = document.getElementById('btn-export-sailwave');
+    if (btnExportSailwave) btnExportSailwave.addEventListener('click', () => openRacePicker('export'));
 
     // Master start time + auto-start (kanban "Master time clock not working"):
     // the server renders the stored values into the inputs; changes are pushed

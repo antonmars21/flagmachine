@@ -101,6 +101,63 @@ Human test (on the Dell): run START.bat once -> "Flag Machine" icon appears on
 the desktop; double-click it -> the app launches (one server, the four windows).
 
 =============================
+To Test (coded 2026-12-30, regression PASS - new test + full suite 31/31, awaiting RO human test per process rule - Ctrl+F5 first, JS is cached)
+
+KANBAN "Step 2: RO end-of-day review + combined Sailwave download" == CODED 2026-12-30
+Directed by Anton ("thats good lets go" after the flowchart review). Sailwave
+stays the scoring master; the Flag Machine never calculates scores. The race
+day now ends with a review round-trip and a multi-race Sailwave download:
+- End Race (ALL end-race buttons, RO page + finish sheets, same behaviour):
+  after the existing auto-download a choice modal appears - [Review results]
+  or [Reset for next race]. A race with NO recorded laps and NO finishes
+  shows a plain note "No results recorded - continue" with a Continue button
+  (reset) instead. /api/end-race now returns has_results for this.
+- Review: shared race picker (new static/js/racepicker.js, used by both
+  pages) ticks races (just-ended race pre-ticked) and downloads ONE review
+  CSV via /api/export-review-csv?race_ids=a,b,c - key columns RaceID/UID
+  FIRST, then the club-record columns; Code/Laps/FinishTime show the RAW
+  database values (a no-op round-trip changes nothing) and times are
+  HH:MM:SS text. The RO edits ONLY Code / Laps / FinishTime in LibreOffice
+  (blank cell = clear that field) and saves.
+- Import reviewed CSV button (both pages) -> file picker ->
+  POST /api/import-reviewed-csv: the WHOLE file is validated first
+  (known RaceID, UID in that race, whitelisted code DNS/DNF/DSQ/OCS/RET/
+  RDG/RDG a/RDGb/NSC/BFD/UFD/ZFP/SCP/DNC/DNE/DGM/DPI/OOD case-insensitive,
+  laps whole number >= 0, time parseable HH:MM:SS / AM-PM / ISO); any bad
+  row aborts with a line-numbered error list and NOTHING is written.
+  Otherwise one transaction writes code/lap_count/finish_time and shows a
+  change summary (old -> new). Finish times compare at SECOND precision so
+  re-importing an unchanged file writes nothing and original ISO timestamps
+  (with microseconds) are preserved. Rows absent from the file and all
+  other columns are never touched.
+- Export for Sailwave: same picker with a "Combine into one file" tick -
+  /api/export-race-csv?race_ids=a,b,c downloads ONE CSV (header once, races
+  in earliest-start order, RaceNo per race) for a single Sailwave import;
+  unticked combine keeps the old per-race downloads.
+- Excluded races (abandoned / false start): races.excluded column (additive
+  migration in init_finishsheet_tables), toggle per race in the picker ->
+  POST /api/races/<id>/excluded. Excluded races are skipped by race
+  numbering (_race_ordinal_of_day / _series_race_number / series template)
+  and by every export (single -> 400, combined -> skipped). They do NOT
+  consume calendar labels, which fixes the known Nov 7/Nov 14 RaceNo
+  collision (Nov 7's abandoned 12:45/12:54 starts no longer take labels
+  4,5). NOTE the workflow consequence: mark abandoned races excluded
+  BEFORE exporting, because numbers shift when a race is excluded.
+Regression: scripts/test_review_flow.py (new, 12 check groups: review CSV
+keys/raw values, multi-race combine, no-op round-trip, edited round-trip
+with microsecond preservation, blank clears, all-or-nothing errors, missing
+columns, combined export order/RaceNos, unknown/malformed ids, excluded
+flag/numbering/export skipping/restore, end-race has_results) ALL PASS;
+test_export_workflow.py JS assertions moved to racepicker.js; full
+scripts/test_*.py suite 31/31 PASS. Dev score.db migrated (excluded column,
+additive; pre-migration backup tempref/score_pre-excluded-migration.db).
+Human test (Ctrl+F5 both pages): end a race with results -> choice modal ->
+Review -> edit the CSV in LibreOffice -> Import reviewed -> check the
+summary; end a race with no finishes -> "no results" note; tick two races +
+Combine -> one CSV imports into Sailwave as two races; exclude an abandoned
+race -> its number is skipped.
+
+=============================
 KANBAN "Sailwave import CSV export (objective 1)" == AMENDED 2026-12-30 (result-code rule clarified by RO after Points-series export test)
 RO clarification (Race_code_rules.md updated): the result code is decided by
 finish time + RECORDED laps, start time no longer gates it - finished -> blank;

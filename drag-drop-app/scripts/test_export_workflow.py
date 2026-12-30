@@ -148,10 +148,18 @@ assert resp.status_code == 400 and resp.get_json()['message'] == 'No race to exp
 print('PASS: empty race history -> 400 JSON "No race to export"')
 
 # --- 7. frontend wiring ------------------------------------------------------
+with open(os.path.join(ROOT, 'static', 'js', 'racepicker.js'), encoding='utf-8') as f:
+    rp = f.read()
+assert "fetch('/api/races')" in rp, 'race picker must load the race list'
+assert '/api/export-race-csv?race_id=' in rp, 'per-race export path must remain'
+assert '/api/export-race-csv?race_ids=' in rp, 'combined export must use race_ids'
+assert '/api/export-review-csv?race_ids=' in rp, 'review download must use the review endpoint'
+assert '/api/import-reviewed-csv' in rp, 'import reviewed CSV must POST back'
+assert '/excluded' in rp, 'picker must offer the excluded toggle'
+assert 'URL.createObjectURL' not in rp, 'blob downloads get blocked as automatic - use sync a[download] clicks'
+assert rp.count('{') == rp.count('}'), 'racepicker.js brace imbalance'
 with open(os.path.join(ROOT, 'static', 'js', 'finishsheet.js'), encoding='utf-8') as f:
     fs = f.read()
-assert "fetch('/api/races')" in fs, 'export modal must load the race list'
-assert 'triggerDownload' in fs and '/api/export-race-csv?race_id=' in fs, 'export must download per selected race'
 assert "window.location.href = '/api/export-race-csv'" not in fs, 'no more plain navigation export'
 # downloads must be synchronous anchor clicks (user activation), not fetch->blob after an await
 assert 'URL.createObjectURL' not in fs, 'blob downloads get blocked as automatic - use sync a[download] clicks'
@@ -159,13 +167,15 @@ end = fs[fs.index('async function endRace'):]
 end = end[:end.index('\n}\n')]
 assert '/api/export-race-csv?race_id=' in end and '/api/export-series-template?race_id=' in end, \
     'End Race must auto-download both files'
+assert 'showEndRaceChoice' in end, 'End Race must offer the Review/Reset choice (step 2)'
 assert fs.count('{') == fs.count('}'), 'finishsheet.js brace imbalance'
 with open(os.path.join(ROOT, 'static', 'js', 'app.js'), encoding='utf-8') as f:
     ajs = f.read()
 assert 'triggerDownload' in ajs and '/api/export-series-template?race_id=' in ajs, 'RO End Race must auto-download'
+assert 'showEndRaceChoice' in ajs, 'RO End Race must offer the Review/Reset choice (step 2)'
 assert 'URL.createObjectURL' not in ajs, 'app.js must use sync anchor clicks too'
 assert ajs.count('{') == ajs.count('}'), 'app.js brace imbalance'
-print('PASS: finishsheet.js + app.js wiring (multi-select export, End Race auto-download, sync downloads, no ZIP path)')
+print('PASS: racepicker.js + finishsheet.js + app.js wiring (race picker, combined export, review round-trip, End Race choice, sync downloads, no ZIP path)')
 
 shutil.rmtree(tempdir)
 os.remove(SCRATCH)
