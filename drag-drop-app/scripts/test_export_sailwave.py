@@ -1,9 +1,13 @@
 """Regression test for the Sailwave CSV export (features 6 + 7, bug doc items
 6 and 7).
 
-- Default export is a direct-Sailwave-import CSV: header named with the
-  club's Sailwave conventions (Fleet, Class, SailNo, HelmName, Handicap)
-  plus result columns (Race, StartTime, FinishTime, Elapsed, Laps).
+- Since 2026-12-30 the DEFAULT export is the Sailwave File+Import Race
+  Results layout (RaceNo, Class, SailNo, HelmName, Start, Finish, Laps, Code
+  + RaceName/PublishedRaceDate/PublishedRaceTime) - covered by
+  scripts/test_export_sailwave_import.py. THIS file pins the previous
+  club-record layout at ?format=full: header named with the club's Sailwave
+  conventions (Fleet, Class, SailNo, HelmName, Handicap) plus result columns
+  (Race, StartTime, FinishTime, Elapsed, Laps).
 - Elapsed is mm:ss.s (club convention) computed from finish - class start.
 - Filename is named by the regatta/series matched from the HYC race
   calendar by the race date (monkeypatched here for determinism);
@@ -94,14 +98,14 @@ def get_results_csv(resp):
 
 
 client = app_module.app.test_client()
-resp = client.get('/api/export-race-csv')
+resp = client.get('/api/export-race-csv?format=full')
 body = get_results_csv(resp)
 disposition = resp.headers.get('Content-Disposition', '')
 print('HTTP', resp.status_code)
 print('Content-Disposition:', disposition)
 print(body)
 
-# --- Sailwave import format (feature 7) ---
+# --- previous club-record layout (?format=full) ---
 assert resp.status_code == 200
 assert 'Twilight%20Series%20club%20racing' in disposition or 'Twilight Series club racing' in disposition, \
     f'filename not regatta-named: {disposition}'

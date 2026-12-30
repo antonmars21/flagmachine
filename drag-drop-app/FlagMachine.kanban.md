@@ -6,7 +6,25 @@
 
 ## To Do
 
+#### Lap count 0 on finish - fix the recording logic (export workaround shipped)
+<!-- id: task-1782867600000-902 -->
+2026-12-30: a sailor who finishes at the end of lap 1 records lap_count 0 (finish captured without a lap record). Pervasive in real data (e.g. all 21 finishers of one Dec 4 race, most XMAS/Points finishers). EXPORT-TIME workaround shipped 2026-12-30: exports force Laps>=1 for anyone with a finish time (app.py export_laps, both 'sailwave' and 'full' formats). THIS card is the real fix: correct the lap/finish recording so lap_count is right in score.db itself (record-lap/mark-finish logic + finish sheet display), then remove the export workaround. Regression test required; human test with a real 1-lap race.
+
+#### Pre-existing test fragility: test_stale_station_assignments.py
+<!-- id: task-1782867600000-903 -->
+2026-12-30 (found during Sailwave export work): asserts clear_stale_station_assignments() clears exactly 2 rows, but the live score.db now carries 3 stale class_station_assignments rows (data drift since the test was written) -> exit 1. Not caused by the export changes (score.db byte-identical, no station code touched). Fix: make the test build its own fixture assignments instead of depending on live DB row counts.
+
 ## In Progress
+
+#### Sailwave import CSV export (objective 1) - default format + calendar labels + lap fix
+<!-- id: task-1782867600000-904 -->
+2026-12-30 (directed: "progress with dev"): /api/export-race-csv DEFAULT is now the Sailwave File+Import Race Results layout: RaceNo, Class, SailNo, HelmName, Start, Finish, Laps, Code + RaceName/PublishedRaceDate/PublishedRaceTime (Sailwave >=2.28.9; club runs 2.38.02). Times HH:MM:SS (Sailwave computes elapsed). RaceNo from the calendar day's label list ('A Series (4, 5, 6) club racing' -> that day's races in start order get 4,5,6; extras continue past the last label - abandoned starts are excluded by the future RO review step). Codes from stored race_sailors.code. Laps forced >=1 for finishers (export-time fix, see 'Lap count 0 on finish' card). ?format=full keeps the previous club-record layout, ?format=detailed the legacy one. Export dialog (finishsheet.js) gained a Format choice defaulting to 'Sailwave import CSV (final)'. find_calendar_file now searches the APP folder first (directive: all files from the app dir; the RO-fixed calendar is the one read), Sailwave folder as fallback. /api/races labels use the same numbers. Regression: scripts/test_export_sailwave_import.py (new) ALL PASS + full suite PASS except pre-existing test_stale_station_assignments.py data drift (own card). AWAITING RO human test on the Dell: End Race -> the downloaded CSV imports directly via Sailwave File+Import Race Results (map columns; the 3 Published* columns can be unmapped if unwanted); check RaceNo matches the calendar labels and published dates show correctly. NOTE to observe: Nov 7 had 5 starts but the calendar labels only (4,5,6) - the abandoned 12:45/12:54 starts will consume labels until the review step exists.
+
+#### Data synch: move Dec 12 XMAS + Dec 19 Points races into the master DB
+<!-- id: task-1782864000000-901 -->
+2026-12-30 (directed by Anton): the test laptop and the Dell production DBs diverged after race 85 (same race_id = different race on each machine), so a file copy would destroy data. Master file 'score - master 20161210.db' (Dell current, races 52-112 through Dec 16) was behind by the two events recorded ONLY on the test laptop: HYC XMAS regatta 12-12-2026 (5 races) and Points series 19-12-2026 (3 races).
+DONE 2026-12-30: scripts/move_races_between_dbs.py (new) moved the 8 races into a NEW file 'score - master 20161210_synced-2026-12-30.db' (originals untouched; backups in SessionDocs/backup_2026-12-30_pre-sync/, md5-verified). Race ids remapped 110-117 -> 113-120; classes remapped by NAME; 7 missing sailors + 2 classes (Frostply, Quest) added; target registry wins conflicts (4 discrepancies reported). Built-in verification PASS + scripts/test_move_races.py 40/40 PASS + end-to-end export of moved races 113/118 through the real /api/export-race-csv endpoint OK. Also fixed scripts/export_race_by_id.py filename-quote parsing (regression from 805017d).
+AWAITING Anton's verification of the synced file, then delivery to the Dell (rename to score.db in C:\Users\Public\Documents\drag-drop-app). Next: catch-up Sailwave dataset from the synced DB; .blw writer; Sailwave CSV export format in app (format=sailwave, 0->1 lap fix for finishers, HH:MM:SS, RaceNo from calendar labels); app should read calendar from app dir not Sailwave folder.
 
 #### bigger white drop zone in each Start box
 <!-- id: task-1765200000001-101 -->

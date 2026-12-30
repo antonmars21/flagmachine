@@ -718,6 +718,13 @@ async function exportRaceCsv() {
                 <button class="close-btn" id="export-close">✕</button>
             </div>
             <div class="modal-body" style="max-height: 50vh; overflow: auto;">
+                <label style="display: flex; gap: 8px; align-items: center; padding: 4px 0 8px 0;">
+                    <span>Format:</span>
+                    <select id="export-format">
+                        <option value="sailwave" selected>Sailwave import CSV (final)</option>
+                        <option value="full">Full CSV (club records)</option>
+                    </select>
+                </label>
                 ${races.map(r => `
                     <label style="display: flex; gap: 8px; align-items: center; padding: 4px 0;">
                         <input type="checkbox" class="export-race-cb" value="${r.race_id}" ${r.race_id === state.race_id ? 'checked' : ''}>
@@ -734,12 +741,13 @@ async function exportRaceCsv() {
         const cbs = [...overlay.querySelectorAll('.export-race-cb:checked')];
         if (!cbs.length) { alert('Tick at least one race to export.'); return; }
         const byId = Object.fromEntries(races.map(r => [String(r.race_id), r]));
+        const fmt = overlay.querySelector('#export-format').value;
         // Synchronous anchor clicks: stay inside this click's user activation
         // so the browser does not block the downloads as "automatic" (the
         // fetch->blob->click after an await was silently blocked).
         for (const cb of cbs) {
             const rid = cb.value;
-            triggerDownload(`/api/export-race-csv?race_id=${rid}`);
+            triggerDownload(`/api/export-race-csv?race_id=${rid}&format=${fmt}`);
             if (byId[rid] && byId[rid].series) {
                 triggerDownload(`/api/export-series-template?race_id=${rid}`);
             }

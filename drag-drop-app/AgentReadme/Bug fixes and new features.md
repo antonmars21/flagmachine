@@ -101,6 +101,50 @@ Human test (on the Dell): run START.bat once -> "Flag Machine" icon appears on
 the desktop; double-click it -> the app launches (one server, the four windows).
 
 =============================
+To Test (coded 2026-12-30, regression PASS - new test + full suite, awaiting RO human test on the Dell per process rule)
+
+KANBAN "Sailwave import CSV export (objective 1)" == CODED 2026-12-30
+Directed by Anton ("progress with dev" after the master DB synch verified on
+the Dell). /api/export-race-csv DEFAULT format is now the Sailwave File+Import
+Race Results layout per sailwave.com ('How do I import a list of race
+results'): RaceNo, Class, SailNo, HelmName, Start, Finish, Laps, Code, plus
+RaceName / PublishedRaceDate / PublishedRaceTime (Sailwave >= 2.28.9; the club
+runs 2.38.02). Times are HH:MM:SS and Sailwave calculates elapsed itself, so
+there is no Elapsed column (the old Elapsed also wrapped past 60 minutes).
+RaceNo comes from the calendar day's label list - 'A Series (4, 5, 6) club
+racing' means that day's races in start order carry 4, 5, 6 (new helpers
+_calendar_race_labels / _export_race_number; races beyond the list continue
+from the last label; without labels the old series-continuous numbering
+applies). /api/races labels use the same numbers. Code = the stored
+race_sailors.code (maintained live per Race_code_rules.md), recomputed when
+missing. Laps: anyone with a finish time exports at least 1 (export_laps) -
+export-time fix for the finish-at-end-of-lap-1 bug until the recording logic
+is corrected (own kanban card). ?format=full keeps the previous club-record
+layout (also got the lap fix), ?format=detailed the legacy human-readable one.
+The finish sheet export dialog gained a Format choice defaulting to 'Sailwave
+import CSV (final)'; End Race auto-download now produces the import-ready CSV.
+find_calendar_file now searches the APP folder first (Anton's directive: all
+files from the app directory, so the RO-fixed calendar is the one actually
+read), Sailwave database folder as fallback. Tests that forced fixture
+calendars via SAILWAVE_DB_FOLDER now monkeypatch find_calendar_file.
+Regression: scripts/test_export_sailwave_import.py (new) ALL PASS (header,
+label numbering 4->5 across same-day races, HH:MM:SS times, 0->1 lap fix,
+stored DNS/DNF codes, Published* columns, /api/races labels, format=full and
+detailed still available); test_export_sailwave.py / test_export_naming.py /
+test_export_workflow.py / test_open_flag.py / test_start_event.py pinned to
+?format=full where they assert the previous layout; full scripts/test_*.py
+suite PASS except pre-existing test_stale_station_assignments.py data drift
+(own kanban card; score.db byte-identical, no station code touched).
+Human test (Dell, after git pull + Ctrl+F5): finish a race, End Race - the
+downloaded CSV must import directly via Sailwave File+Import Race Results
+(column mapping is by name; the three Published* columns can be left unmapped
+if unwanted). Check RaceNo matches the calendar labels, times import as
+HH:MM:SS, DNF/DNS codes land, and published results show the race date.
+OBSERVE (known impact): Nov 7 had 5 starts but the calendar labels only
+(4, 5, 6) - the abandoned 12:45/12:54 starts consume labels 4 and 5 until
+the RO review step (objective 2) exists to exclude them.
+
+=============================
 To Test (coded 2026-12-30, regression PASS 40/40 + end-to-end export PASS, awaiting Anton's verification of the synced DB before Dell delivery)
 
 KANBAN "Data synch: move Dec 12 XMAS + Dec 19 Points races into the master DB" == CODED 2026-12-30

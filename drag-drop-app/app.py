@@ -138,11 +138,12 @@ CALENDAR_EXCLUDE_WORDS = ('coaching', 'learn to sail', 'lts', 'training', 'meeti
 
 def find_calendar_file():
     """Locate the HYC race calendar workbook (HYC Calendar*.xlsx): first in
-    the Sailwave database folder, then in the app folder (the calendar ships
-    with the app - bug 29: the Dell had no calendar in its Sailwave folder,
-    so every export silently fell back to race_<id>_results.csv with an
-    empty Series column)."""
-    for folder in (SAILWAVE_DB_FOLDER, os.path.dirname(os.path.abspath(__file__))):
+    the APP folder - the calendar ships with the app and is the copy the club
+    maintains (2026-12-30 directive: all files come from the app directory,
+    so the RO's fixed calendar is the one actually read) - then the Sailwave
+    database folder as fallback (bug 29: the Dell once had no calendar in its
+    Sailwave folder, so every export silently lost its series name)."""
+    for folder in (os.path.dirname(os.path.abspath(__file__)), SAILWAVE_DB_FOLDER):
         try:
             files = [f for f in os.listdir(folder)
                      if f.lower().startswith('hyc calendar') and f.lower().endswith('.xlsx')]
@@ -402,6 +403,38 @@ def _series_race_number(race_id):
         if rid == race_id:
             return number
     return None
+
+
+def _calendar_race_labels(event_name):
+    """Intended series race numbers for a calendar day, parsed from the event
+    name's parenthetical list: 'A Series (4, 5, 6) club racing' -> [4, 5, 6].
+    The club calendar labels each series day with the race numbers that day's
+    races carry in Sailwave (2026-12-30). Returns None when the event name
+    carries no numeric list."""
+    m = re.search(r'\(([^)]*)\)', event_name or '')
+    if not m:
+        return None
+    nums = [int(p) for p in (x.strip() for x in m.group(1).split(',')) if p.isdigit()]
+    return nums or None
+
+
+def _export_race_number(race_id, race_date=None):
+    """Sailwave RaceNo for exports and the /api/races list. When the race
+    date's calendar event carries a label list ('A Series (4, 5, 6) club
+    racing'), the day's races in start order take those numbers in order;
+    races beyond the list continue from the last label (abandoned/false
+    starts are excluded by the RO review step - objective 2 - before export).
+    Without labels, fall back to the series-continuous number, then the
+    race-of-day ordinal."""
+    race_date = race_date or _race_date(race_id)
+    event = get_calendar_event_for_date(race_date)
+    labels = _calendar_race_labels(event) if event else None
+    if labels:
+        ordinal = _race_ordinal_of_day(race_id, race_date)
+        if ordinal <= len(labels):
+            return labels[ordinal - 1]
+        return labels[-1] + (ordinal - len(labels))
+    return _series_race_number(race_id) or _race_ordinal_of_day(race_id, race_date)
 
 
 def _export_filename(event_name, race_id, race_date, ordinal=1):
@@ -2060,17 +2093,21 @@ def _resolve_export_race_id(requested=None):
 
 @app.route('/api/export-race-csv')
 def export_race_csv():
-    """Export current/last race as CSV for DIRECT SAILWAVE IMPORT (features
-    6+7). Column names follow the Sailwave competitor-list conventions the
-    club already uses (Fleet, Class, SailNo, HelmName, Handicap - as in
-    Boats_master.htm) plus result columns (Race, StartTime, FinishTime,
-    Elapsed, Laps). The filename is named by the regatta/series matched from
-    the HYC race calendar by the race date (Wednesdays: the Twilight race
-    only, from 6pm); without a calendar match it falls back to
-    race_<id>_results.csv. ?format=detailed keeps the legacy human-readable
-    layout for the club's own record keeping. ?race_id=N exports a specific
-    past race. ALWAYS a plain CSV download - never a ZIP (kanban "export to
-    csv failed"); the series template is its own endpoint."""
+    """Export current/last race as CSV. DEFAULT format ('sailwave') is the
+    Sailwave File+Import Race Results layout (sailwave.com 'How do I import a
+    list of race results'): RaceNo, Class, SailNo, HelmName, Start, Finish,
+    Laps, Code plus RaceName/PublishedRaceDate/PublishedRaceTime (Sailwave
+    >= 2.28.9; the club runs 2.38.02). Times are HH:MM:SS and Sailwave
+    calculates elapsed itself. ?format=full keeps the previous club-record
+    layout (Fleet, Class, ..., Series, Race, StartTime ISO, Elapsed,
+    LapTimes); ?format=detailed keeps the legacy human-readable layout.
+    RaceNo comes from the calendar day's label list ('A Series (4, 5, 6)
+    club racing') when present, else the series-continuous number. The
+    filename is named by the regatta/series matched from the HYC race
+    calendar by the race date; without a calendar match it falls back to
+    race_<id>_results.csv. ?race_id=N exports a specific past race. ALWAYS a
+    plain CSV download - never a ZIP (kanban "export to csv failed"); the
+    series template is its own endpoint."""
     import csv
     import io
     from flask import Response
@@ -2086,7 +2123,7 @@ def export_race_csv():
         SELECT s.uid, bc.class_name, s.boat_class, s.sail_no, s.short_name,
                s.sailor_name, s.handicap,
                rcs.start_time as class_start_time,
-               rs.lap_count, rs.finish_time,
+               rs.lap_count, rs.finish_time, rs.code,
                r.end_time as race_end_time,
                rcs.sequence_number
         FROM race_sailors rs
@@ -2153,13 +2190,24 @@ def export_race_csv():
             return 'DNF'
         return ''
 
+    def export_laps(lap_count, finish_iso):
+        """Laps for export: a sailor who finished always gets at least 1 -
+        finishing at the end of lap 1 currently records lap_count 0 (kanban
+        'lap count 0 on finish'). Export-time fix until the recording logic
+        itself is corrected; non-finishers keep their recorded count."""
+        laps = lap_count or 0
+        if finish_iso and laps < 1:
+            return 1
+        return laps
+
     race_date = _race_date(race_id)
     regatta = get_calendar_event_for_date(race_date)
     
     output = io.StringIO()
     writer = csv.writer(output)
     
-    if request.args.get('format') == 'detailed':
+    fmt = request.args.get('format') or 'sailwave'
+    if fmt == 'detailed':
         # Legacy human-readable layout (club record keeping)
         writer.writerow(['Series', 'Sequence', 'Class', 'Sailor', 'Sail No', 'Start Time', 'Laps', 'Lap Times', 'Finish Time', 'Race End Time', 'Code'])
         for row in rows:
@@ -2181,21 +2229,17 @@ def export_race_csv():
                 compute_code(row_start, row['lap_count'], row['finish_time'])
             ])
         filename = f"race_{race_id}_results.csv"
-    else:
-        # Sailwave import format (feature 7). Series = the calendar-matched
-        # series/regatta name (blank when the race date has no calendar
-        # event); Race = the stable race identifier; LapTimes = the 24h
-        # clock of every recorded lap. Code = Sailwave result code
+    elif fmt == 'full':
+        # Previous club-record layout (feature 7). Series = the calendar-
+        # matched series/regatta name (blank when the race date has no
+        # calendar event); Race = the stable race identifier; LapTimes = the
+        # 24h clock of every recorded lap. Code = Sailwave result code
         # (DNS/DNF per Race_code_rules.md).
         writer.writerow(['Fleet', 'Class', 'SailNo', 'HelmName', 'Handicap',
                          'Series', 'Race', 'StartTime', 'FinishTime', 'Elapsed',
                          'Laps', 'LapTimes', 'Code'])
         series_name = regatta or ''
-        # Sailwave race number: incremental WITHIN the series across the
-        # whole season (Twilight Series runs R1, R2... every Wednesday),
-        # not the DB race id. Without a calendar series the race-of-day
-        # number keeps same-day exports distinguishable.
-        race_number = _series_race_number(race_id) or _race_ordinal_of_day(race_id, race_date)
+        race_number = _export_race_number(race_id, race_date)
         race_label = f'Race {race_number}'
         for row in rows:
             uid = row['uid']
@@ -2213,9 +2257,41 @@ def export_race_csv():
                 start,
                 row['finish_time'] or '',
                 fmt_elapsed(row['finish_time'], start),
-                row['lap_count'],
+                export_laps(row['lap_count'], row['finish_time']),
                 lap_times,
                 compute_code(start, row['lap_count'], row['finish_time'])
+            ])
+        filename = _export_filename(regatta, race_id, race_date, race_number)
+    else:
+        # DEFAULT 'sailwave' format: the Sailwave File+Import Race Results
+        # CSV. Times HH:MM:SS; Sailwave calculates elapsed itself, so there
+        # is no Elapsed column. Code = the stored race_sailors.code
+        # (maintained live per Race_code_rules.md), recomputed when missing.
+        writer.writerow(['RaceNo', 'Class', 'SailNo', 'HelmName', 'Start',
+                         'Finish', 'Laps', 'Code', 'RaceName',
+                         'PublishedRaceDate', 'PublishedRaceTime'])
+        race_number = _export_race_number(race_id, race_date)
+        starts = [r['class_start_time'] or (open_start['start_time'] if open_start else '')
+                  for r in rows]
+        starts = [s for s in starts if s]
+        race_start = min(starts) if starts else ''
+        for row in rows:
+            start = row['class_start_time'] or (open_start['start_time'] if open_start else '')
+            finish = row['finish_time'] or ''
+            fleet = row['class_name'] or row['boat_class'] or 'Open'
+            code = row['code'] or compute_code(start, row['lap_count'], finish)
+            writer.writerow([
+                race_number,
+                fleet,
+                row['sail_no'],
+                row['sailor_name'] or row['short_name'],
+                fmt_clock(start),
+                fmt_clock(finish),
+                export_laps(row['lap_count'], finish),
+                code,
+                f'Race {race_number}',
+                race_date.strftime('%d/%m/%Y'),
+                fmt_clock(race_start),
             ])
         filename = _export_filename(regatta, race_id, race_date, race_number)
     
@@ -2281,7 +2357,7 @@ def list_races():
         rid = r['race_id']
         race_date = _race_date(rid)
         series = get_calendar_event_for_date(race_date) or ''
-        number = _series_race_number(rid) or _race_ordinal_of_day(rid, race_date)
+        number = _export_race_number(rid, race_date)
         label = f'Race {number} - {series or "no series"} - {race_date.strftime("%d-%m-%Y")} (#{rid})'
         out.append({
             'race_id': rid,

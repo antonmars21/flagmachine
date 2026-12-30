@@ -60,11 +60,12 @@ def make_race(start_iso):
 
 # Fixture calendar: two Wednesdays in the same series
 tempdir = tempfile.mkdtemp(prefix='exportwf_')
-build_fixture_xlsx(os.path.join(tempdir, 'HYC Calendar fixture.xlsx'), [
+fixture_cal = os.path.join(tempdir, 'HYC Calendar fixture.xlsx')
+build_fixture_xlsx(fixture_cal, [
     ('Wed 21 Oct 26', 0.75, 'Test Series club racing'),
     ('Wed 28 Oct 26', 0.75, 'Test Series club racing'),
 ])
-m.SAILWAVE_DB_FOLDER = tempdir  # force the fixture calendar
+m.find_calendar_file = lambda calendar_path=None: fixture_cal  # force the fixture calendar (hermetic; app folder is searched first since 2026-12-30)
 
 race_old = make_race('2026-10-21T18:05:00')      # series R1
 race_cal = make_race('2026-10-28T18:05:00')      # series R2
@@ -75,9 +76,10 @@ conn.close()
 client = m.app.test_client()
 
 # --- 1. active race export: plain CSV, never ZIP, series naming ------------
+# format=full pins the previous club-record layout this section asserts
 m.app_state['race_id'] = race_cal
 m.app_state['race_ended'] = True
-resp = client.get('/api/export-race-csv')
+resp = client.get('/api/export-race-csv?format=full')
 assert resp.status_code == 200, resp.get_data(as_text=True)
 ct = resp.headers.get('Content-Type', '')
 assert 'zip' not in ct and 'text/csv' in ct, f'must be plain CSV, got {ct}'
@@ -103,7 +105,7 @@ assert fname == f'race_{race_plain}_results.csv', fname  # newest race
 print(f'PASS: after reset, export falls back to the last race: {fname}')
 
 # --- 3. ?race_id= exports an older race (amendment flow) -------------------
-resp = client.get(f'/api/export-race-csv?race_id={race_old}')
+resp = client.get(f'/api/export-race-csv?race_id={race_old}&format=full')
 assert resp.status_code == 200
 fname = re.search(r'filename="?([^";]+)"?', resp.headers.get('Content-Disposition', '')).group(1).strip()
 assert fname == 'Test Series club racing 21-10-2026.csv', fname

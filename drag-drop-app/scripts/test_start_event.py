@@ -119,7 +119,7 @@ assert r.status_code == 200
 r = client.post('/api/record-lap', json={'uid': ilca7_uid})
 assert r.status_code == 200
 from scripts.export_helper import get_results_csv
-csv_text = get_results_csv(client.get('/api/export-race-csv'))
+csv_text = get_results_csv(client.get('/api/export-race-csv?format=full'))
 assert starts['Ilca 6']['start_time'][:16] in csv_text, 'Ilca 6 start time missing from CSV'
 assert starts['Ilca 7']['start_time'][:16] in csv_text, 'Ilca 7 start time missing from CSV'
 print('CSV export contains start times for both classes')

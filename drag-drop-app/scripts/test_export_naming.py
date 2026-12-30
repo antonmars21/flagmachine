@@ -130,14 +130,17 @@ conn.close()
 import app as m
 m.DB_PATH = SCRATCH
 m.recording_state['active'] = False
-m.SAILWAVE_DB_FOLDER = tempdir  # fixture calendar (app-folder fallback not needed here)
+_orig_find_calendar = m.find_calendar_file
+m.find_calendar_file = lambda calendar_path=None: cal  # fixture calendar (hermetic; the app folder is searched first since 2026-12-30)
 client = m.app.test_client()
 
 
 def export(rid):
     m.app_state['race_id'] = rid
     m.app_state['race_ended'] = True
-    resp = client.get('/api/export-race-csv')
+    # format=full pins the previous club-record layout this test asserts
+    # (column positions); the default format is now the Sailwave import CSV
+    resp = client.get('/api/export-race-csv?format=full')
     assert resp.status_code == 200, resp.get_data(as_text=True)
     ct = resp.headers.get('Content-Type', '')
     # kanban "export to csv failed": the results export is ALWAYS a plain CSV,
@@ -191,11 +194,13 @@ resp = client.get(f'/api/export-series-template?race_id={no_event_race}')
 assert resp.status_code == 204, 'no series on a non-calendar date -> 204, results CSV only'
 print('series template is a separate plain-CSV download (204 when no series)')
 
-# Dell scenario: no calendar in the Sailwave folder -> app-folder fallback
-# (the calendar ships with the app now)
+# Dell scenario: no calendar in the Sailwave folder -> the app-folder
+# calendar is found (it ships with the app and is searched FIRST since
+# 2026-12-30; the Sailwave folder is only the fallback)
+m.find_calendar_file = _orig_find_calendar
 m.SAILWAVE_DB_FOLDER = os.path.join(tempdir, 'no-such-folder')
 found = m.find_calendar_file()
-assert found and found.startswith(ROOT), f'app-folder fallback broken: {found}'
+assert found and found.startswith(ROOT), f'app-folder calendar lookup broken: {found}'
 print('no Sailwave folder -> calendar found in the app folder (Dell scenario fixed)')
 
 shutil.rmtree(tempdir)
