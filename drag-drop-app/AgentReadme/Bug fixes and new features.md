@@ -101,6 +101,54 @@ Human test (on the Dell): run START.bat once -> "Flag Machine" icon appears on
 the desktop; double-click it -> the app launches (one server, the four windows).
 
 =============================
+To Test (coded 2026-12-30, regression PASS - new test + full suite 32/32 + real-template smoke test, awaiting RO human test in the TEST Sailwave per process rule)
+
+KANBAN "output.blw export (standalone Sailwave file)" == CODED 2026-12-30
+RO decision (2026-12-30): "instead of writing csv make a output.blw file" -
+standalone file, based on HIS template A_Series_2026-2027_unscored.blw,
+containing ONLY the ticked races. Research findings that shaped the build:
+- .blw is plain text records "key","value","competitorIndex","raceIndex"
+  (CRLF) - writable; his own unscored/scored file pair proves a raw-only
+  file opens in Sailwave and Sailwave adds every calculated field
+  (rpos/rpts/rcor/comptotal/compnett/comprank) when scoring.
+- NEW endpoint GET /api/export-blw?race_ids=a,b,c -> downloads output.blw.
+  Built from a copy of BLW_TEMPLATE_PATH (module constant, currently his
+  A_Series unscored file - Dell path may need editing): scaffolding
+  (ser*/scr*/column/ui/prize) and ALL competitor definitions kept; template
+  races + results stripped (every 'r*' key + srat + calculated comp keys);
+  ticked races appended with fresh race indices 1..N, racerank = our export
+  RaceNo (calendar labels), racesailed=1, racestart = the template's own
+  start string.
+- Competitor matching: score.db sailors matched to template competitors by
+  sail number + class (helm name disambiguates, then name+class fallback);
+  unmatched sailors appended as new competitors with fresh indices and the
+  template's comp record pattern. Real-data smoke test: 29 template
+  competitors kept, Bridget Gordon correctly appended as new competitor 366.
+- Result records follow the template convention exactly: a record set for
+  EVERY competitor x EVERY race (non-participants get the minimal
+  rrestyp=0 set: rdisc/srat/rrset=0); finishers get rst/rft/rele/rlps +
+  rrestyp=4; coded non-finishers get rcod + rrestyp=3. Times HH:MM:SS,
+  elapsed H:MM:SS. rele (elapsed) IS written - it is pure finish-minus-start
+  subtraction of the raw times, present in his unscored template; ALL
+  scoring (positions, points, corrected times, totals, ranks) is left to
+  Sailwave. NO calculated keys are ever written (asserted in tests).
+- UI: Export for Sailwave format select now defaults to "Sailwave .blw file
+  (native - output.blw)"; CSV options kept selectable (tested path
+  preserved). .blw always downloads ONE file (single or multi race).
+- Regression: scripts/test_export_blw.py (new; fixture template asserts
+  scaffolding kept, template races stripped, matching, new competitors,
+  finisher/coded/non-participant record patterns, every-competitor-x-race
+  sets, no calculated keys, single race, error cases) ALL PASS; real-
+  template smoke test on dev races 118-120 PASS (955 lines, 30 competitors
+  x 3 races = 90 result sets, no calculated keys); full suite 32/32 PASS.
+- HUMAN TEST REQUIRED before real use: export output.blw from the finish
+  sheet, open it in the TEST Sailwave on this machine, confirm it opens
+  cleanly and scores correctly (positions/points appear when scored).
+  Watch: whether Sailwave wants racedate records (his template has none),
+  whether racerank=RaceNo (calendar labels, e.g. 4,5,6) displays right vs
+  sequential 1..N, and DNS coding (rrestyp=3 used for both DNF and DNS).
+
+=============================
 To Test (coded 2026-12-30, regression PASS - updated assertions + full suite 31/31 + real-data union check, awaiting RO human test per process rule - Ctrl+F5 first, JS is cached)
 
 KANBAN "Step 2: RO end-of-day review + combined Sailwave download" == AMENDED 2026-12-30 (finish-sheets-only review + button order + always-one-file export, RO decisions)

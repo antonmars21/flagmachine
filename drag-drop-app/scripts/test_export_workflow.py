@@ -155,6 +155,8 @@ assert '/api/export-race-csv?race_id=' in rp, 'per-race export path must remain'
 assert '/api/export-race-csv?race_ids=' in rp, 'combined export must use race_ids'
 assert '/api/export-review-csv?race_ids=' in rp, 'review download must use the review endpoint'
 assert '/api/import-reviewed-csv' in rp, 'import reviewed CSV must POST back'
+assert '/api/export-blw' in rp and 'value="blw"' in rp, \
+    'blw export must be wired in the picker as a format option (RO decision 2026-12-30)'
 assert '/abandoned' in rp, 'picker must offer the abandoned toggle'
 assert 'Race Abandoned' in rp, 'End Race choice must offer Race Abandoned (RO decision 2026-12-30)'
 assert 'rp-combine' not in rp, 'combine checkbox removed - multi-select ALWAYS downloads ONE file (RO decision 2026-12-30)'

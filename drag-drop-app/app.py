@@ -2697,6 +2697,222 @@ def import_reviewed_csv():
     })
 
 
+# ==================== SAILWAVE .blw EXPORT (RO decision 2026-12-30) ====================
+# output.blw: a STANDALONE Sailwave series file for the ticked races, built
+# from a copy of the club's own template .blw. The template's scaffolding
+# (ser*/scr*/column/ui/prize records) and ALL competitor definitions are kept;
+# its races and results are stripped; the ticked Flag Machine races are
+# appended as RAW records only (start/finish times, laps, codes). NO
+# calculated fields (rpos/rpts/rcor/comptotal/compnett/comprank) are ever
+# written - Sailwave calculates all scoring when the RO opens and scores the
+# file (Sailwave stays the scoring master; the Flag Machine never calculates).
+# Template conventions verified against A_Series_2026-2027_unscored.blw.
+
+BLW_TEMPLATE_PATH = r'C:\Users\Public\Documents\Sailwave\Results\2026-2027_Season\A_Series\A_Series_2026-2027_unscored.blw'
+BLW_OUTPUT_FILENAME = 'output.blw'
+# Keys stripped from the template: every 'r*' key is a race-definition or
+# per-race-result record; these exact keys are calculated/setting records too.
+BLW_STRIP_EXACT = {'srat', 'compnett', 'comptotal', 'comprank'}
+BLW_RACESTART_DEFAULT = '||Place|Start 1|||0||0|0||||1'
+
+
+def _blw_parse_line(line):
+    """Split a .blw record line into (key, value, field2, field3)."""
+    parts = re.findall(r'"([^"]*)"', line)
+    parts += [''] * (4 - len(parts))
+    return parts[0], parts[1], parts[2], parts[3]
+
+
+def _blw_record(key, value, f2='', f3=''):
+    return f'"{key}","{value}","{f2}","{f3}"'
+
+
+def _blw_load_template(path):
+    """Read the template .blw. Returns (scaffolding_lines, competitors,
+    racestart_string). competitors: [{'index','helm','sailno','cls'}].
+    Template race + result records are stripped; scaffolding is kept."""
+    with open(path, 'r', encoding='latin-1', newline='') as f:
+        lines = f.read().splitlines()
+    scaffolding = []
+    competitors = {}
+    racestart = BLW_RACESTART_DEFAULT
+    for line in lines:
+        if not line.strip():
+            continue
+        key, value, f2, f3 = _blw_parse_line(line)
+        if key == 'racestart' and value:
+            racestart = value  # reuse the template's own start configuration
+        if key.startswith('r') or key in BLW_STRIP_EXACT:
+            continue
+        scaffolding.append(line)
+        if key.startswith('comp'):
+            # any comp* record marks a competitor index (some template
+            # competitors carry only flag records - no name/sailno/class)
+            competitors.setdefault(f2, {'index': f2})
+            if key in ('comphelmname', 'compsailno', 'compclass'):
+                slot = {'comphelmname': 'helm', 'compsailno': 'sailno', 'compclass': 'cls'}[key]
+                competitors[f2][slot] = value
+    return scaffolding, list(competitors.values()), racestart
+
+
+def _blw_norm(s):
+    return re.sub(r'\s+', ' ', (s or '').strip().lower())
+
+
+def _blw_match_competitor(comps, sail_no, cls, name):
+    """Find the template competitor index for a score.db sailor: sail number
+    + class first (name disambiguates), then helm name + class."""
+    sn, cl, nm = _blw_norm(sail_no), _blw_norm(cls), _blw_norm(name)
+    cands = [c for c in comps
+             if _blw_norm(c.get('sailno')) == sn and _blw_norm(c.get('cls')) == cl]
+    if len(cands) > 1 and nm:
+        named = [c for c in cands if _blw_norm(c.get('helm')) == nm]
+        if named:
+            cands = named
+    if cands:
+        return cands[0]['index']
+    if nm:
+        cands = [c for c in comps
+                 if _blw_norm(c.get('helm')) == nm and _blw_norm(c.get('cls')) == cl]
+        if cands:
+            return cands[0]['index']
+    return None
+
+
+def _blw_map_competitors(comps, sailors):
+    """Map score.db uids to competitor indices, appending new competitor
+    records for unmatched sailors. sailors: {uid: {sail_no, cls, name}}.
+    Returns (uid_to_index, new_lines, all_comps)."""
+    uid_to_index = {}
+    new_lines = []
+    all_comps = list(comps)
+    next_index = max((int(c['index']) for c in comps if str(c['index']).isdigit()), default=0) + 1
+    for uid, s in sailors.items():
+        idx = _blw_match_competitor(all_comps, s['sail_no'], s['cls'], s['name'])
+        if idx is None:
+            idx = str(next_index)
+            next_index += 1
+            new_lines.append(_blw_record('comphelmname', s['name'], idx))
+            new_lines.append(_blw_record('compsailno', s['sail_no'], idx))
+            new_lines.append(_blw_record('compclass', s['cls'], idx))
+            new_lines.append(_blw_record('compalias', '0', idx))
+            new_lines.append(_blw_record('compexclude', '0', idx))
+            new_lines.append(_blw_record('compmedicalflag', '0', idx))
+            new_lines.append(_blw_record('comphigh', '0', idx))
+            all_comps.append({'index': idx, 'helm': s['name'],
+                              'sailno': s['sail_no'], 'cls': s['cls']})
+        uid_to_index[uid] = idx
+    return uid_to_index, new_lines, all_comps
+
+
+def _blw_time_hms(iso):
+    """ISO timestamp -> HH:MM:SS (template convention, colons)."""
+    try:
+        return datetime.fromisoformat(iso).strftime('%H:%M:%S')
+    except (ValueError, TypeError):
+        return ''
+
+
+def _blw_elapsed(finish_iso, start_iso):
+    """Elapsed as H:MM:SS (template convention: no leading zero on hours).
+    Pure finish-minus-start subtraction of the RAW recorded times - all
+    scoring (positions, points, corrected times, standings) stays Sailwave's."""
+    try:
+        secs = (datetime.fromisoformat(finish_iso) - datetime.fromisoformat(start_iso)).total_seconds()
+    except (ValueError, TypeError):
+        return ''
+    secs = max(0, int(round(secs)))
+    return f'{secs // 3600}:{(secs % 3600) // 60:02d}:{secs % 60:02d}'
+
+
+@app.route('/api/export-blw')
+def export_blw():
+    """Download output.blw - a standalone Sailwave series file for the ticked
+    races (?race_ids=a,b,c; a single id works too). Raw records only; the RO
+    opens the file in Sailwave, which calculates all scoring."""
+    from flask import Response
+    race_ids = _parse_race_ids_arg()
+    if race_ids is None:
+        return jsonify({"status": "error", "message": "Bad race_ids parameter"}), 400
+    if not race_ids:
+        return jsonify({"status": "error", "message": "Tick at least one race to export"}), 400
+    if not os.path.exists(BLW_TEMPLATE_PATH):
+        return jsonify({"status": "error",
+                        "message": f'BLW template not found: {BLW_TEMPLATE_PATH}'}), 400
+    conn = get_db_connection()
+    c = conn.cursor()
+    race_ids, err = _ordered_race_ids(c, race_ids)
+    if err:
+        conn.close()
+        return err
+    try:
+        scaffolding, comps, racestart = _blw_load_template(BLW_TEMPLATE_PATH)
+    except OSError as e:
+        conn.close()
+        return jsonify({"status": "error", "message": f'Could not read BLW template: {e}'}), 400
+
+    race_data = {rid: _gather_race_export(c, rid) for rid in race_ids}
+    sailors = {}
+    for rid in race_ids:
+        for row in race_data[rid]['rows']:
+            sailors.setdefault(row['uid'], {
+                'sail_no': row['sail_no'] or '',
+                'cls': row['class_name'] or row['boat_class'] or '',
+                'name': row['sailor_name'] or row['short_name'] or ''})
+    uid_to_index, new_comp_lines, all_comps = _blw_map_competitors(comps, sailors)
+    comp_to_uid = {v: k for k, v in uid_to_index.items()}
+    conn.close()
+
+    out_lines = list(scaffolding) + new_comp_lines
+    for n, rid in enumerate(race_ids, start=1):
+        data = race_data[rid]
+        race_date = _race_date(rid)
+        race_number = _export_race_number(rid, race_date)
+        rn = str(n)  # fresh race index (template races were stripped)
+        out_lines.append(_blw_record('racerank', str(race_number), '', rn))
+        out_lines.append(_blw_record('racesailed', '1', '', rn))
+        out_lines.append(_blw_record('racestart', racestart, '', rn))
+        participants = {row['uid']: row for row in data['rows']}
+        # Template convention: a result record set for EVERY competitor x
+        # every race - non-participants get the minimal rrestyp=0 set.
+        for comp in all_comps:
+            ci = comp['index']
+            row = participants.get(comp_to_uid.get(ci))
+            if row is None:
+                out_lines.append(_blw_record('rdisc', '0', ci, rn))
+                out_lines.append(_blw_record('rrestyp', '0', ci, rn))
+                out_lines.append(_blw_record('srat', '0', ci, rn))
+                out_lines.append(_blw_record('rrset', '0', ci, rn))
+                continue
+            start = _race_start_fallback(data, row)
+            finish = row['finish_time'] or ''
+            laps = row['lap_count'] or 0
+            code = _effective_code(data, row, start, finish)
+            if finish:
+                out_lines.append(_blw_record('rst', _blw_time_hms(start), ci, rn))
+                out_lines.append(_blw_record('rft', _blw_time_hms(finish), ci, rn))
+                out_lines.append(_blw_record('rele', _blw_elapsed(finish, start), ci, rn))
+                out_lines.append(_blw_record('rlps', str(_export_laps_value(laps, finish)), ci, rn))
+                out_lines.append(_blw_record('rrestyp', '4', ci, rn))
+                if code:
+                    out_lines.append(_blw_record('rcod', code, ci, rn))
+            else:
+                if code:
+                    out_lines.append(_blw_record('rcod', code, ci, rn))
+                out_lines.append(_blw_record('rlps', str(laps), ci, rn))
+                out_lines.append(_blw_record('rrestyp', '3' if code else '0', ci, rn))
+            out_lines.append(_blw_record('rdisc', '0', ci, rn))
+            out_lines.append(_blw_record('srat', '0', ci, rn))
+            out_lines.append(_blw_record('rrset', '0', ci, rn))
+
+    body = ('\r\n'.join(out_lines) + '\r\n').encode('latin-1', errors='replace')
+    return Response(
+        body,
+        mimetype='application/octet-stream',
+        headers={'Content-Disposition': f'attachment; filename="{BLW_OUTPUT_FILENAME}"'}
+    )
+
+
 @app.route('/api/export-series-template')
 def export_series_template():
     """The second of the "both files" pair as its OWN CSV download (never

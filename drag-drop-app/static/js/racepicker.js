@@ -173,12 +173,13 @@ async function openRacePicker(mode, opts) {
             <div class="modal-body" style="max-height: 50vh; overflow: auto;">
                 <p style="margin: 0 0 8px 0;">${isReview
                     ? 'Tick the races to review. The file downloads with RaceID/UID key columns - edit only <b>Code</b>, <b>Laps</b> and <b>FinishTime</b> in LibreOffice (blank cell = clear that field), save, then use "Import reviewed CSV".'
-                    : 'Tick the races to export. Two or more races download as <b>ONE combined Sailwave CSV</b> (a single import in Sailwave).'}</p>
+                    : 'Tick the races to export. The default format downloads <b>ONE standalone Sailwave .blw file</b> (output.blw) - open it in Sailwave and score. CSV formats: two or more races download as one combined CSV.'}</p>
                 ${isReview ? '' : `
                 <label style="display: flex; gap: 8px; align-items: center; padding: 4px 0 8px 0;">
                     <span>Format:</span>
                     <select id="rp-format">
-                        <option value="sailwave" selected>Sailwave import CSV (final)</option>
+                        <option value="blw" selected>Sailwave .blw file (native - output.blw)</option>
+                        <option value="sailwave">Sailwave import CSV</option>
                         <option value="full">Full CSV (club records)</option>
                     </select>
                 </label>`}
@@ -236,9 +237,12 @@ async function openRacePicker(mode, opts) {
         }
         const fmt = overlay.querySelector('#rp-format').value;
         const byId = Object.fromEntries(races.map(r => [String(r.race_id), r]));
-        // RO decision 2026-12-30: two or more ticked races ALWAYS download as
-        // ONE combined Sailwave CSV (a single import) - never one file per race
-        if (ids.length > 1) {
+        // RO decision 2026-12-30: .blw export is ALWAYS one standalone
+        // output.blw file (single or multiple races); CSV: 2+ races always
+        // download as ONE combined CSV, a single race keeps results+template.
+        if (fmt === 'blw') {
+            rpDownload(`/api/export-blw?race_ids=${ids.join(',')}`);
+        } else if (ids.length > 1) {
             rpDownload(`/api/export-race-csv?race_ids=${ids.join(',')}&format=${fmt}`);
         } else {
             const rid = ids[0];
