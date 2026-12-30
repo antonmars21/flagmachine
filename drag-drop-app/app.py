@@ -2700,13 +2700,15 @@ def import_reviewed_csv():
 # ==================== SAILWAVE .blw EXPORT (RO decision 2026-12-30) ====================
 # output.blw: a STANDALONE Sailwave series file for the ticked races, built
 # from a copy of the club's own template .blw. The template's scaffolding
-# (ser*/scr*/column/ui/prize records) and ALL competitor definitions are kept;
-# its races and results are stripped; the ticked Flag Machine races are
-# appended as RAW records only (start/finish times, laps, codes). NO
-# calculated fields (rpos/rpts/rcor/comptotal/compnett/comprank) are ever
-# written - Sailwave calculates all scoring when the RO opens and scores the
-# file (Sailwave stays the scoring master; the Flag Machine never calculates).
-# Template conventions verified against A_Series_2026-2027_unscored.blw.
+# (ser*/scr*/column/ui/prize records) is kept; its races and results are
+# stripped; ONLY sailors in the registry of the ticked races are included
+# (their competitor definitions kept/appended, everyone else dropped - RO
+# amendment 2026-12-30 after the first Sailwave test: non-registry
+# competitors produced DNC records that inflated the scored points); the
+# ticked races are appended as RAW records only (start/finish times, laps,
+# codes) for actual participations. NO calculated fields (rpos/rpts/rcor/
+# comptotal/compnett/comprank) are ever written - Sailwave calculates all
+# scoring when the RO opens and scores the file (master rule).
 
 BLW_TEMPLATE_PATH = r'C:\Users\Public\Documents\Sailwave\Results\2026-2027_Season\A_Series\A_Series_2026-2027_unscored.blw'
 BLW_OUTPUT_FILENAME = 'output.blw'
@@ -2859,11 +2861,24 @@ def export_blw():
                 'sail_no': row['sail_no'] or '',
                 'cls': row['class_name'] or row['boat_class'] or '',
                 'name': row['sailor_name'] or row['short_name'] or ''})
-    uid_to_index, new_comp_lines, all_comps = _blw_map_competitors(comps, sailors)
-    comp_to_uid = {v: k for k, v in uid_to_index.items()}
+    uid_to_index, new_comp_lines, _all_comps = _blw_map_competitors(comps, sailors)
     conn.close()
 
-    out_lines = list(scaffolding) + new_comp_lines
+    # RO decision 2026-12-30 (amendment after the first Sailwave test):
+    # include ONLY sailors in the registry of the ticked races. Template
+    # competitors who sail none of them are dropped entirely (their DNC
+    # records inflated the scored points), and result records are written
+    # ONLY for actual (sailor, race) participations - no DNC sets for
+    # races a sailor did not sail.
+    kept_indices = set(uid_to_index.values())
+    kept_scaffolding = []
+    for line in scaffolding:
+        key, _value, f2, _f3 = _blw_parse_line(line)
+        if key.startswith('comp') and f2 not in kept_indices:
+            continue
+        kept_scaffolding.append(line)
+
+    out_lines = kept_scaffolding + new_comp_lines
     for n, rid in enumerate(race_ids, start=1):
         data = race_data[rid]
         race_date = _race_date(rid)
@@ -2872,17 +2887,9 @@ def export_blw():
         out_lines.append(_blw_record('racerank', str(race_number), '', rn))
         out_lines.append(_blw_record('racesailed', '1', '', rn))
         out_lines.append(_blw_record('racestart', racestart, '', rn))
-        participants = {row['uid']: row for row in data['rows']}
-        # Template convention: a result record set for EVERY competitor x
-        # every race - non-participants get the minimal rrestyp=0 set.
-        for comp in all_comps:
-            ci = comp['index']
-            row = participants.get(comp_to_uid.get(ci))
-            if row is None:
-                out_lines.append(_blw_record('rdisc', '0', ci, rn))
-                out_lines.append(_blw_record('rrestyp', '0', ci, rn))
-                out_lines.append(_blw_record('srat', '0', ci, rn))
-                out_lines.append(_blw_record('rrset', '0', ci, rn))
+        for row in data['rows']:
+            ci = uid_to_index.get(row['uid'])
+            if ci is None:
                 continue
             start = _race_start_fallback(data, row)
             finish = row['finish_time'] or ''

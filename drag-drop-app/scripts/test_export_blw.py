@@ -10,8 +10,11 @@ calculates all scoring when the RO opens the file.
 
 Conventions verified against A_Series_2026-2027_unscored.blw:
 - records are "key","value","competitorIndex","raceIndex" (CRLF lines)
-- a result record set exists for EVERY competitor x EVERY race;
-  non-participants get the minimal rrestyp=0 set
+- RO amendment 2026-12-30 (after the first Sailwave test): ONLY sailors in
+  the registry of the ticked races are included - template competitors who
+  sail none of them are dropped entirely (their DNC records inflated the
+  scored points), and result records are written ONLY for actual
+  (sailor, race) participations, never for races not sailed
 - finishers: rst/rft/rele/rlps + rrestyp=4; coded non-finishers: rcod +
   rrestyp=3; times HH:MM:SS, elapsed H:MM:SS
 - competitor matching: sail number + class, then helm name + class;
@@ -100,15 +103,17 @@ c.execute("INSERT INTO race_sailors (race_id, uid, lap_count, finish_time, code)
           (race1, 'UID-CAROL'))
 c.execute("INSERT INTO race_sailors (race_id, uid, lap_count, finish_time, code) VALUES (?, ?, 0, NULL, '')",
           (race1, 'UID-DAVE'))
-# race2: only Alice sails (Bob/Carol/Dave must get the non-participant set)
+# race2: only Alice sails - Bob/Carol/Dave get NO records for race 2
 c.execute("INSERT INTO race_sailors (race_id, uid, lap_count, finish_time, code) VALUES (?, ?, 3, ?, '')",
           (race2, 'UID-ALICE', (RACE_DAY + timedelta(hours=1, minutes=40)).isoformat()))
 conn.commit()
 conn.close()
 
 # Fixture template .blw - pattern-faithful to the club's real template:
-# scaffolding + 3 competitors (indices 10,11,12) + 2 template races
+# scaffolding + 4 competitors (indices 10,11,12,13) + 2 template races
 # (indices 5,6) with result records that MUST be stripped.
+# Eve Long (13) is in the template but sails NONE of the ticked races and is
+# not in the registry - under the RO amendment her records must be dropped.
 TEMPLATE = os.path.join(tempdir, 'template.blw')
 COMP_FLAGS = ['compalias', 'compexclude', 'compmedicalflag', 'comphigh']
 lines = [
@@ -119,7 +124,8 @@ lines = [
 ]
 for idx, helm, sailno, cls in (('10', 'Alice Smith', '111', 'Ilca 6'),
                                ('11', 'Bob Jones', '222', 'Ilca 6'),
-                               ('12', 'Carol White', '333', 'Starling')):
+                               ('12', 'Carol White', '333', 'Starling'),
+                               ('13', 'Eve Long', '555', 'Starling')):
     lines.append(f'"comphelmname","{helm}","{idx}",""')
     lines.append(f'"compsailno","{sailno}","{idx}",""')
     lines.append(f'"compclass","{cls}","{idx}",""')
@@ -184,8 +190,12 @@ keys = {r[0] for r in recs}
 # scaffolding preserved
 for k in ('serversion', 'serevent', 'scrname', 'scrpointssystem', 'column', 'ui'):
     assert k in keys, f'scaffolding key {k} missing from output'
-# competitor definitions kept (all three template competitors)
-assert len(records(recs, 'comphelmname')) == 4, '3 template + 1 new competitor expected'
+# competitor definitions kept ONLY for registry sailors of the ticked races:
+# Alice/Bob/Carol (10/11/12) + Dave appended; Eve Long (13, template-only,
+# sails nothing) dropped entirely
+assert len(records(recs, 'comphelmname')) == 4, '3 registry + 1 new competitor expected'
+assert not [r for r in recs if r[2] == '13'], 'Eve Long (template comp 13) must be dropped entirely'
+assert not [r for r in recs if r[1] == 'Eve Long'], 'Eve Long must not appear anywhere in output'
 # template races + results STRIPPED: no record may reference race 5 or 6
 assert not [r for r in recs if r[3] in ('5', '6')], 'template race indices must be stripped'
 assert not records(recs, 'rpos') and not records(recs, 'rpts') and not records(recs, 'rcor'), \
@@ -206,12 +216,13 @@ print('PASS: ticked races appended with fresh indices, RaceNo from calendar labe
 # competitor matching: Alice/Bob/Carol keep template indices 10/11/12
 alice = records(recs, 'comphelmname', f2='10')
 assert alice and alice[0][1] == 'Alice Smith', alice
-# Dave New appended as a NEW competitor with a fresh index (13)
+# Dave New appended as a NEW competitor with a fresh index (14 - template
+# now runs to 13, and Eve's dropped index is NOT reused)
 dave = [r for r in records(recs, 'comphelmname') if r[1] == 'Dave New']
-assert len(dave) == 1 and dave[0][2] == '13', f'Dave must be appended as competitor 13: {dave}'
+assert len(dave) == 1 and dave[0][2] == '14', f'Dave must be appended as competitor 14: {dave}'
 for flag in COMP_FLAGS + ['compsailno', 'compclass']:
-    assert records(recs, flag, f2='13'), f'new competitor missing {flag}'
-print('PASS: competitor matching by sail no + class + name; unmatched sailor appended (index 13)')
+    assert records(recs, flag, f2='14'), f'new competitor missing {flag}'
+print('PASS: competitor matching by sail no + class + name; unmatched sailor appended (index 14); template-only competitor dropped')
 
 # finisher records (Alice, race 1 -> f3='1', competitor 10)
 r = {k: records(recs, k, f2='10', f3='1') for k in
@@ -233,22 +244,21 @@ assert records(recs, 'rcod', f2='12', f3='1')[0][1] == 'DNF'
 assert records(recs, 'rrestyp', f2='12', f3='1')[0][1] == '3'
 assert not records(recs, 'rft', f2='12', f3='1'), 'DNF must not have a finish time'
 assert records(recs, 'rlps', f2='12', f3='1')[0][1] == '1'
-# Dave DNS race1 (competitor 13): rcod DNS + rrestyp=3, rlps 0
-assert records(recs, 'rcod', f2='13', f3='1')[0][1] == 'DNS'
-assert records(recs, 'rrestyp', f2='13', f3='1')[0][1] == '3'
-assert records(recs, 'rlps', f2='13', f3='1')[0][1] == '0'
+# Dave DNS race1 (competitor 14): rcod DNS + rrestyp=3, rlps 0
+assert records(recs, 'rcod', f2='14', f3='1')[0][1] == 'DNS'
+assert records(recs, 'rrestyp', f2='14', f3='1')[0][1] == '3'
+assert records(recs, 'rlps', f2='14', f3='1')[0][1] == '0'
 print('PASS: coded non-finisher records rcod + rrestyp=3 (DNF and DNS)')
 
-# non-participants get the minimal rrestyp=0 set (Bob/Carol/Dave in race 2)
-for ci in ('11', '12', '13'):
-    rr = records(recs, 'rrestyp', f2=ci, f3='2')
-    assert rr and rr[0][1] == '0', f'competitor {ci} race 2 must be rrestyp=0: {rr}'
-    assert records(recs, 'rdisc', f2=ci, f3='2') and records(recs, 'srat', f2=ci, f3='2') \
-        and records(recs, 'rrset', f2=ci, f3='2')
-    assert not records(recs, 'rst', f2=ci, f3='2') and not records(recs, 'rft', f2=ci, f3='2')
-# every competitor x every race has an rrestyp record: 4 competitors x 2 races
-assert len(records(recs, 'rrestyp')) == 8, f"expected 8 rrestyp records: {len(records(recs, 'rrestyp'))}"
-print('PASS: non-participant minimal sets; result record for every competitor x race (4x2=8)')
+# RO amendment: NO records for races a sailor did not sail. Bob/Carol/Dave
+# have no race-2 rows, so nothing may be written for them at f3='2' -
+# in particular no DNC/rrestyp=0 sets (those inflated Sailwave's points).
+for ci in ('11', '12', '14'):
+    assert not [r for r in recs if r[2] == ci and r[3] == '2'], \
+        f'competitor {ci} must have NO records for race 2'
+# rrestyp only for actual participations: race1 has 4 sailors, race2 has 1
+assert len(records(recs, 'rrestyp')) == 5, f"expected 5 rrestyp records: {len(records(recs, 'rrestyp'))}"
+print('PASS: no records for non-participations; rrestyp only for actual (sailor, race) rows (4+1=5)')
 
 # --- 2. single race export ----------------------------------------------------
 resp = client.get(f'/api/export-blw?race_ids={race1}')

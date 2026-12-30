@@ -148,6 +148,33 @@ containing ONLY the ticked races. Research findings that shaped the build:
   whether racerank=RaceNo (calendar labels, e.g. 4,5,6) displays right vs
   sequential 1..N, and DNS coding (rrestyp=3 used for both DNF and DNS).
 
+KANBAN "output.blw export" == AMENDED 2026-12-30 (RO human test feedback:
+"nearly perfect" - the file opened and scored, BUT sailors who never sailed
+the ticked races appeared with DNC (40.0 DNC) scores, inflating the points).
+RO decision: "only include sailors who are in the sail registry for this
+ticked race(s)... before populating the .blw, filter competitors to match
+the selected file only". Changes in /api/export-blw:
+- Competitors are now collected ONLY from the ticked races' actual result
+  rows; template competitors who sail none of them are DROPPED entirely
+  (their comp* scaffolding records filtered out; dropped indices are NOT
+  reused - unmatched sailors still append above the template max index).
+- Result records are written ONLY for actual (sailor, race) participations
+  - the old every-competitor-x-every-race minimal rrestyp=0 sets are GONE
+  (no more automatic DNC for races a sailor did not sail).
+- Regression: scripts/test_export_blw.py updated (fixture gained Eve Long,
+  a template-only competitor who must be dropped; Dave New now appends as
+  index 14; rrestyp count 8 -> 5 = actual participations only;
+  non-participation assertions now assert ABSENCE of any records) ALL PASS;
+  real-template smoke test on a scratch copy of the live score.db (races
+  118-120): 29 template competitors -> 4 kept = exactly the distinct
+  participating sailors, 9 result sets = 9 participation rows, fresh race
+  indices 1..3; full suite 32/32 PASS.
+- HUMAN TEST REQUIRED: re-export output.blw for the same races, open in the
+  TEST Sailwave - non-registry sailors must no longer appear. Watch whether
+  Sailwave shows blank vs auto-DNC for included sailors missing a ticked
+  race (previously e.g. Brent Moran R2/R3 got DNC from our minimal sets -
+  those records are now simply absent).
+
 =============================
 To Test (coded 2026-12-30, regression PASS - updated assertions + full suite 31/31 + real-data union check, awaiting RO human test per process rule - Ctrl+F5 first, JS is cached)
 
