@@ -2181,14 +2181,16 @@ def export_race_csv():
             return iso or ''
 
     def compute_code(start_iso, lap_count, finish_iso):
-        """Sailwave result code (Race_code_rules.md): DNS when the sailor
-        has no start time (class never started), DNF when they recorded
-        1+ laps but never finished, blank otherwise."""
-        if not start_iso:
-            return 'DNS'
-        if lap_count and lap_count > 0 and not finish_iso:
+        """Sailwave result code (Race_code_rules.md, RO clarification
+        2026-12-30): finished -> blank; no finish with 1+ recorded laps ->
+        DNF; no finish with 0 recorded laps -> DNS (signed on but did not
+        start). The start time no longer gates the code - 0 laps means the
+        boat did not start, per the RO."""
+        if finish_iso:
+            return ''
+        if lap_count and lap_count > 0:
             return 'DNF'
-        return ''
+        return 'DNS'
 
     def export_laps(lap_count, finish_iso):
         """Laps for export: a sailor who finished always gets at least 1 -
@@ -2265,8 +2267,10 @@ def export_race_csv():
     else:
         # DEFAULT 'sailwave' format: the Sailwave File+Import Race Results
         # CSV. Times HH:MM:SS; Sailwave calculates elapsed itself, so there
-        # is no Elapsed column. Code = the stored race_sailors.code
-        # (maintained live per Race_code_rules.md), recomputed when missing.
+        # is no Elapsed column. Code: automatic codes (blank/DNS/DNF) are
+        # always recomputed from current data so rule changes never leave
+        # stale values; a stored code OUTSIDE the automatic set (e.g. DSQ
+        # marked by the RO in the future review step) is respected.
         writer.writerow(['RaceNo', 'Class', 'SailNo', 'HelmName', 'Start',
                          'Finish', 'Laps', 'Code', 'RaceName',
                          'PublishedRaceDate', 'PublishedRaceTime'])
@@ -2279,7 +2283,9 @@ def export_race_csv():
             start = row['class_start_time'] or (open_start['start_time'] if open_start else '')
             finish = row['finish_time'] or ''
             fleet = row['class_name'] or row['boat_class'] or 'Open'
-            code = row['code'] or compute_code(start, row['lap_count'], finish)
+            stored = row['code'] or ''
+            code = stored if stored not in ('', 'DNS', 'DNF') \
+                else compute_code(start, row['lap_count'], finish)
             writer.writerow([
                 race_number,
                 fleet,
@@ -2372,28 +2378,22 @@ def list_races():
 
 def _update_sailor_code(c, race_id, uid):
     """Recompute and store the Sailwave result code for one race_sailors row
-    (Race_code_rules.md: DNS when no start, DNF when laps but no finish,
-    blank otherwise). Called after every lap / finish / undo / restore."""
+    (Race_code_rules.md, RO clarification 2026-12-30: finished -> blank;
+    no finish with 1+ recorded laps -> DNF; no finish with 0 laps -> DNS).
+    Called after every lap / finish / undo / restore."""
     row = c.execute('''
-        SELECT rs.lap_count, rs.finish_time, s.class_id,
-               rcs.start_time AS class_start,
-               ros.start_time AS open_start
+        SELECT rs.lap_count, rs.finish_time
         FROM race_sailors rs
-        JOIN sailors s ON rs.uid = s.uid
-        LEFT JOIN race_class_starts rcs
-               ON rcs.race_id = rs.race_id AND rcs.class_id = s.class_id
-        LEFT JOIN race_open_starts ros ON ros.race_id = rs.race_id
         WHERE rs.race_id = ? AND rs.uid = ?
     ''', (race_id, uid)).fetchone()
     if not row:
         return
-    start = row['class_start'] or row['open_start'] or ''
-    if not start:
-        code = 'DNS'
-    elif row['lap_count'] and row['lap_count'] > 0 and not row['finish_time']:
+    if row['finish_time']:
+        code = ''
+    elif row['lap_count'] and row['lap_count'] > 0:
         code = 'DNF'
     else:
-        code = ''
+        code = 'DNS'
     c.execute('UPDATE race_sailors SET code = ? WHERE race_id = ? AND uid = ?',
               (code, race_id, uid))
 

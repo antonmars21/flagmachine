@@ -16,3 +16,13 @@ The scorer enters the sailor - sailor exists on the sattion grid - the sailor is
 The Sailor has 1 or more laps, no finish time - DNF
 The Sailor has no start time   - DNS
 more rule when we have more options in later versions
+
+CLARIFIED 2026-12-30 (RO, after Points-series export test): the code is decided
+by finish time + RECORDED laps, start time no longer gates it:
+- Finished (finish time set)                - blank code
+- No finish, 1 or more recorded laps        - DNF
+- No finish, 0 recorded laps                - DNS (signed on but did not start)
+Automatic codes (blank/DNS/DNF) are always recomputed at export so rule changes
+never leave stale values; a stored code outside that set (e.g. DSQ marked by the
+RO) is respected. Applies to _update_sailor_code (stored codes) and the export
+compute_code fallback identically.

@@ -101,6 +101,24 @@ Human test (on the Dell): run START.bat once -> "Flag Machine" icon appears on
 the desktop; double-click it -> the app launches (one server, the four windows).
 
 =============================
+KANBAN "Sailwave import CSV export (objective 1)" == AMENDED 2026-12-30 (result-code rule clarified by RO after Points-series export test)
+RO clarification (Race_code_rules.md updated): the result code is decided by
+finish time + RECORDED laps, start time no longer gates it - finished -> blank;
+no finish with 1+ recorded laps -> DNF; no finish with 0 recorded laps -> DNS
+(signed on but did not start). app.py compute_code (export fallback) and
+_update_sailor_code (stored codes) both implement this; the sailwave export now
+ALWAYS recomputes automatic codes (blank/DNS/DNF) from current data so rule
+changes never leave stale stored values, and respects only stored codes outside
+that set (e.g. DSQ marked by the RO in the future review step). Verified on the
+dev DB Points races 19-12-2026: 0-lap non-finishers (Zephyr 28, Starling 607,
+Ilca 6 206484) now export DNS; finishers blank. Lap counts: RO confirmed the
+database is correct - exports use recorded laps as-is (their test race, Alex
+Ilca 6 3 laps, exported correctly in both formats); the 0->1 finisher fix only
+touches zero counts. RO will verify XMAS/Points lap counts against the racing
+records. Regression: test_export_sailwave_import.py updated (recomputed DNF,
+recomputed DNS, manual DSQ respected) ALL PASS; full suite 30/30 PASS.
+
+=============================
 To Test (coded 2026-12-30, regression PASS - new test + full suite, awaiting RO human test on the Dell per process rule)
 
 KANBAN "Sailwave import CSV export (objective 1)" == CODED 2026-12-30
