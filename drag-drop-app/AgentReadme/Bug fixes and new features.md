@@ -196,6 +196,29 @@ All four merged to main 2026-12-30 (feature/sailwave-export fast-forward).
 Remaining open: objective 3 (season standings chart), catch-up dataset,
 Sailwave abandoned-race handling, Dell BLW_TEMPLATE_PATH edit.
 
+KANBAN "BLW template path in START.bat location config" == CODED 2026-12-30
+RO question: "can the blw_template path be set in the start.bat with other
+location config?" - YES, implemented with the same pattern as APP_DIR/PYTHON:
+- START.bat + restart_flask.bat gained a BLW_TEMPLATE_PATH config line in
+  the "EDIT THIS PATH" block at the top (with a commented Dell alternative),
+  a startup echo "Sailwave .blw template: ..." so the RO sees which template
+  the server is using, and a NOTE when the variable is unset.
+- app.py: new _blw_template_path() resolves the path AT CALL TIME - the
+  BLW_TEMPLATE_PATH environment variable wins, otherwise the built-in module
+  default (unchanged). The export error message now names the resolved path
+  and points at START.bat, so a misconfigured machine is diagnosable from
+  the RO page. No app.py edit needed on the Dell anymore: edit the .bat and
+  restart the server. NOTE: START.bat reuses an ALREADY-RUNNING server, so
+  after editing the path a restart (restart_flask.bat) is required.
+- Regression: scripts/test_export_blw.py section 4 (env var wins over the
+  module default; unset env falls back; error names the env path) PASS;
+  full suite 32/32 PASS. The .bat changes are config lines only (batch
+  files are not executed by the Python tests).
+- HUMAN TEST REQUIRED on the Dell: edit the BLW_TEMPLATE_PATH line in
+  START.bat to the Dell's template, run restart_flask.bat, export
+  output.blw - it must build from the Dell template (the startup echo shows
+  the active path).
+
 =============================
 To Test (coded 2026-12-30, regression PASS - updated assertions + full suite 31/31 + real-data union check, awaiting RO human test per process rule - Ctrl+F5 first, JS is cached)
 

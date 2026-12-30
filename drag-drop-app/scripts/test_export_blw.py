@@ -279,6 +279,21 @@ assert resp.status_code == 400 and 'template not found' in resp.get_json()['mess
 m.BLW_TEMPLATE_PATH = TEMPLATE
 print('PASS: unknown id / no ids / missing template all rejected with clear errors')
 
+# --- 4. template path config: START.bat env var wins over module default ------
+m.BLW_TEMPLATE_PATH = os.path.join(tempdir, 'nonexistent-default.blw')
+os.environ['BLW_TEMPLATE_PATH'] = TEMPLATE
+assert m._blw_template_path() == TEMPLATE, 'env var must win over module default'
+resp = client.get(f'/api/export-blw?race_ids={race1}')
+assert resp.status_code == 200, 'export must use the env-var template'
+os.environ['BLW_TEMPLATE_PATH'] = os.path.join(tempdir, 'missing-env.blw')
+resp = client.get(f'/api/export-blw?race_ids={race1}')
+assert resp.status_code == 400 and 'missing-env' in resp.get_json()['message'], \
+    'error must name the env-var path so a misconfigured START.bat is diagnosable'
+del os.environ['BLW_TEMPLATE_PATH']
+assert m._blw_template_path() == m.BLW_TEMPLATE_PATH, 'unset env falls back to the module default'
+m.BLW_TEMPLATE_PATH = TEMPLATE
+print('PASS: BLW_TEMPLATE_PATH env var (START.bat location config) overrides the module default; unset falls back')
+
 shutil.rmtree(tempdir)
 os.remove(SCRATCH)
 print()

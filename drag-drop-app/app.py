@@ -2710,12 +2710,24 @@ def import_reviewed_csv():
 # comptotal/compnett/comprank) are ever written - Sailwave calculates all
 # scoring when the RO opens and scores the file (master rule).
 
+# Built-in DEFAULT template path. Per-machine override: the BLW_TEMPLATE_PATH
+# environment variable, set in START.bat / restart_flask.bat next to the other
+# location config (APP_DIR etc.) - see _blw_template_path() below.
 BLW_TEMPLATE_PATH = r'C:\Users\Public\Documents\Sailwave\Results\2026-2027_Season\A_Series\A_Series_2026-2027_unscored.blw'
 BLW_OUTPUT_FILENAME = 'output.blw'
 # Keys stripped from the template: every 'r*' key is a race-definition or
 # per-race-result record; these exact keys are calculated/setting records too.
 BLW_STRIP_EXACT = {'srat', 'compnett', 'comptotal', 'comprank'}
 BLW_RACESTART_DEFAULT = '||Place|Start 1|||0||0|0||||1'
+
+
+def _blw_template_path():
+    """Resolve the .blw template path for the output.blw export. The
+    BLW_TEMPLATE_PATH environment variable (set per machine in START.bat /
+    restart_flask.bat with the other location config) wins; otherwise the
+    module default BLW_TEMPLATE_PATH above is used. Resolved at call time so
+    a server restart picks up an edited .bat without touching app.py."""
+    return os.environ.get('BLW_TEMPLATE_PATH') or BLW_TEMPLATE_PATH
 
 
 def _blw_parse_line(line):
@@ -2838,9 +2850,11 @@ def export_blw():
         return jsonify({"status": "error", "message": "Bad race_ids parameter"}), 400
     if not race_ids:
         return jsonify({"status": "error", "message": "Tick at least one race to export"}), 400
-    if not os.path.exists(BLW_TEMPLATE_PATH):
+    template_path = _blw_template_path()
+    if not os.path.exists(template_path):
         return jsonify({"status": "error",
-                        "message": f'BLW template not found: {BLW_TEMPLATE_PATH}'}), 400
+                        "message": f'BLW template not found: {template_path}'
+                                   f' - check BLW_TEMPLATE_PATH in START.bat'}), 400
     conn = get_db_connection()
     c = conn.cursor()
     race_ids, err = _ordered_race_ids(c, race_ids)
@@ -2848,7 +2862,7 @@ def export_blw():
         conn.close()
         return err
     try:
-        scaffolding, comps, racestart = _blw_load_template(BLW_TEMPLATE_PATH)
+        scaffolding, comps, racestart = _blw_load_template(template_path)
     except OSError as e:
         conn.close()
         return jsonify({"status": "error", "message": f'Could not read BLW template: {e}'}), 400
