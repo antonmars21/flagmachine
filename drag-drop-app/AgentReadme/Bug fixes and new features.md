@@ -1,12 +1,27 @@
 ***Bug fixes and new features - CHANGELOG
 
-V0.99 FIELD BETA 2026-10-29. This file is now the fix HISTORY/changelog - the
+V1.0 RELEASE 2026-12-30 (tag v1.0). This file is now the fix HISTORY/changelog - the
 live task tracker is the kanban board (FlagMachine.kanban.md at the repo
 root, git-ignored local file; columns Triage / Confirmed / In Progress /
 Verify / Closed). Open work lives on the board: B26 (start event box drop
 slots), B24 (late join time), B15 (awaiting explicit RO confirmation),
 D1 (Europe flag image) + features F1-F5 (save sequence, DSQ, DNF, Sailwave
 refine, results review page). Current system snapshot: CURRENT_STATE.md.
+
+V1.0 RELEASE 2026-12-30 (tag v1.0) - first full release. The Sailwave
+integration (objective 1) is complete and RO-human-tested: End Race ->
+review/check results -> finalise -> export output.blw -> Sailwave scores ->
+save series with scores -> publish results.htm ("used to be at least 2-3
+hours work now a few minutes"). Highlights since the v0.99 field beta:
+Sailwave import CSV export (calendar-label RaceNo, DNS/DNF code rule, lap
+fix); step-2 RO end-of-day review round-trip (all-or-nothing import,
+provisional/finalised races, last_edited audit stamps); Race Abandoned
+status; standalone output.blw export (native Sailwave file, registry-
+filtered to the ticked races' sailors, RAW records only - Sailwave remains
+the scoring master, the Flag Machine never calculates); BLW template path
+configurable per machine in START.bat / restart_flask.bat (default location:
+C:\Users\Public\Documents\Sailwave\Examples). Full regression suite 32/32
+PASS. Sailwave is always the master scoring and results calculator.
 
 **PROCESS RULE (agreed 2026-10-15): a bug only moves to resolved after a confirmed HUMAN browser
 test. Passing regression scripts alone is not enough.
