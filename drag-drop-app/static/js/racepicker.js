@@ -248,7 +248,10 @@ async function importReviewedCsvFile(file) {
                 `Race ${c.race_id} / ${c.uid}: ${c.changes.join('; ')}`);
             alert(`Import complete - ${data.updated} sailor row(s) updated.`
                 + (lines.length ? '\n\n' + lines.join('\n')
-                                : '\n\nNo changes - the file matched the database.'));
+                                : '\n\nNo changes - the file matched the database.')
+                + (data.finalised && data.finalised.length
+                    ? '\n\nRace(s) ' + data.finalised.join(', ') + ' marked FINALISED.'
+                    : ''));
         } else {
             const errs = (data.errors || []).join('\n');
             alert((data.message || 'Import failed.') + (errs ? '\n\n' + errs : ''));

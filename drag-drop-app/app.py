@@ -524,6 +524,17 @@ def init_finishsheet_tables():
     r_columns = [col[1] for col in c.fetchall()]
     if 'excluded' not in r_columns:
         c.execute('ALTER TABLE races ADD COLUMN excluded INTEGER DEFAULT 0')
+    if 'finalised_at' not in r_columns:
+        # Step 2 (RO decision 2026-12-30): NULL = provisional; set when the
+        # RO review import finalises the race
+        c.execute('ALTER TABLE races ADD COLUMN finalised_at TEXT')
+
+    # Step 2 audit (RO decision 2026-12-30): last-edited date stamp per
+    # race_sailors row, set whenever the RO review import writes that row
+    c.execute("PRAGMA table_info(race_sailors)")
+    rs_columns2 = [col[1] for col in c.fetchall()]
+    if 'last_edited' not in rs_columns2:
+        c.execute('ALTER TABLE race_sailors ADD COLUMN last_edited TEXT')
     
     c.execute('''CREATE TABLE IF NOT EXISTS lap_records (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2137,6 +2148,14 @@ def _fmt_clock(iso):
         return iso or ''
 
 
+def _fmt_stamp(iso):
+    """Date stamp as DD/MM/YYYY HH:MM:SS for the RO (blank when unset)."""
+    try:
+        return datetime.fromisoformat(iso).strftime('%d/%m/%Y %H:%M:%S')
+    except (ValueError, TypeError):
+        return ''
+
+
 def _compute_result_code(start_iso, lap_count, finish_iso):
     """Sailwave result code (Race_code_rules.md, RO clarification
     2026-12-30): finished -> blank; no finish with 1+ recorded laps -> DNF;
@@ -2166,7 +2185,7 @@ def _gather_race_export(c, race_id):
         SELECT s.uid, bc.class_name, s.boat_class, s.sail_no, s.short_name,
                s.sailor_name, s.handicap,
                rcs.start_time as class_start_time,
-               rs.lap_count, rs.finish_time, rs.code,
+               rs.lap_count, rs.finish_time, rs.code, rs.last_edited,
                r.end_time as race_end_time,
                rcs.sequence_number
         FROM race_sailors rs
@@ -2454,7 +2473,7 @@ def set_race_excluded(race_id):
 
 REVIEW_HEADER = ['RaceID', 'UID', 'Fleet', 'Class', 'SailNo', 'HelmName', 'Handicap',
                  'Series', 'Race', 'StartTime', 'FinishTime', 'Elapsed', 'Laps',
-                 'LapTimes', 'Code']
+                 'LapTimes', 'Code', 'LastEdited']
 
 
 @app.route('/api/export-review-csv')
@@ -2510,6 +2529,7 @@ def export_review_csv():
                 row['lap_count'] if row['lap_count'] is not None else 0,
                 lap_times,
                 row['code'] or '',
+                _fmt_stamp(row['last_edited']),
             ])
     conn.close()
 
@@ -2562,7 +2582,10 @@ def import_reviewed_csv():
     clears), Laps (whole number >= 0, blank = 0), FinishTime (HH:MM:SS etc.,
     blank clears). Rows absent from the file are unchanged; every other
     column is ignored. Finish times compare at second precision so a no-op
-    round-trip writes nothing."""
+    round-trip writes no sailor rows. RO decisions 2026-12-30: every row
+    actually written gets a last_edited date stamp (the audit trail), and
+    every race with at least one valid row in the file is marked FINALISED
+    (races.finalised_at) - until then it is provisional."""
     import csv
     import io
     raw = request.get_data().decode('utf-8-sig', errors='replace')
@@ -2587,6 +2610,7 @@ def import_reviewed_csv():
     c = conn.cursor()
     errors = []
     planned = []  # (race_id, uid, code, laps, finish_write, changes)
+    touched_races = set()  # races with at least one valid row in the file
     for lineno, row in enumerate(rows[1:], start=2):
         row = list(row) + [''] * (len(header) - len(row))
 
@@ -2634,6 +2658,7 @@ def import_reviewed_csv():
             errors.append(f'line {lineno}: {e}')
             continue
 
+        touched_races.add(rid)  # row fully valid - this race was reviewed
         cur_laps = rs['lap_count'] or 0
         cur_finish = rs['finish_time']
         cur_code = rs['code'] or ''
@@ -2657,15 +2682,21 @@ def import_reviewed_csv():
         return jsonify({"status": "error",
                         "message": f'{len(errors)} row(s) invalid - nothing was written. Fix the file and import again.',
                         "errors": errors[:25]}), 400
+    now_iso = datetime.now().isoformat(timespec='seconds')
     with conn:
         for rid, uid, code, laps, finish_write, _ in planned:
-            c.execute('''UPDATE race_sailors SET code = ?, lap_count = ?, finish_time = ?
+            c.execute('''UPDATE race_sailors SET code = ?, lap_count = ?, finish_time = ?, last_edited = ?
                          WHERE race_id = ? AND uid = ?''',
-                      (code, laps, finish_write, rid, uid))
+                      (code, laps, finish_write, now_iso, rid, uid))
+        # RO decision 2026-12-30: importing a reviewed CSV finalises every
+        # race it contains (provisional -> finalised, date-stamped)
+        for rid in touched_races:
+            c.execute('UPDATE races SET finalised_at = ? WHERE race_id = ?', (now_iso, rid))
     conn.close()
     return jsonify({
         "status": "success",
         "updated": len(planned),
+        "finalised": sorted(touched_races),
         "changes": [{'race_id': rid, 'uid': uid, 'changes': ch}
                     for rid, uid, _, _, _, ch in planned][:50]
     })
@@ -2706,7 +2737,7 @@ def list_races():
     older race names/dates/numbers for amendment in Sailwave). Newest first."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('SELECT race_id, start_time, end_time, status, excluded FROM races ORDER BY race_id DESC LIMIT 100')
+    c.execute('SELECT race_id, start_time, end_time, status, excluded, finalised_at FROM races ORDER BY race_id DESC LIMIT 100')
     rows = c.fetchall()
     conn.close()
     out = []
@@ -2716,13 +2747,18 @@ def list_races():
         series = get_calendar_event_for_date(race_date) or ''
         number = _export_race_number(rid, race_date)
         excluded = bool(r['excluded'])
+        finalised_at = r['finalised_at']
         label = f'Race {number} - {series or "no series"} - {race_date.strftime("%d-%m-%Y")} (#{rid})'
         if excluded:
             label = '[EXCLUDED] ' + label
+        # RO decision 2026-12-30: status label only - provisional until the
+        # RO review import finalises the race
+        label += f' [FINALISED {_fmt_stamp(finalised_at)}]' if finalised_at else ' [PROVISIONAL]'
         out.append({
             'race_id': rid,
             'status': r['status'],
             'excluded': excluded,
+            'finalised_at': finalised_at,
             'date': race_date.isoformat(),
             'end_time': r['end_time'],
             'series': series,

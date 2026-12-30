@@ -101,6 +101,31 @@ Human test (on the Dell): run START.bat once -> "Flag Machine" icon appears on
 the desktop; double-click it -> the app launches (one server, the four windows).
 
 =============================
+To Test (coded 2026-12-30, regression PASS - extended test + full suite 31/31, awaiting RO human test per process rule)
+
+KANBAN "Step 2: RO end-of-day review + combined Sailwave download" == AMENDED 2026-12-30 (provisional/finalised + last-edited date stamps, RO decisions)
+RO decisions (answered 2026-12-30): (1) a race is PROVISIONAL until the RO
+review import finalises it - importing a reviewed CSV marks every race in
+the file FINALISED with the current date/time (races.finalised_at), even
+when no sailor row needed changing; a failed (all-or-nothing) import
+finalises nothing. (2) Provisional changes nothing except a STATUS LABEL:
+/api/races labels now carry [PROVISIONAL] or [FINALISED DD/MM/YYYY
+HH:MM:SS] (shown in the race picker); exports behave exactly as before.
+(3) Places stay Sailwave's job - the RO edits times/codes/laps only (the
+race_sailors.placement column remains unused, never written). (4) Instead
+of a separate audit table/screen: every sailor row the import writes gets
+a last_edited date stamp (race_sailors.last_edited) - the audit trail; the
+review CSV shows it as a read-only LastEdited column (DD/MM/YYYY HH:MM:SS,
+ignored on import), and the import alert lists the finalised race ids.
+Additive migrations in init_finishsheet_tables (live dev score.db already
+migrated by the debug reloader). Regression: test_review_flow.py extended
+(PROVISIONAL start labels, no-op import finalises but writes no sailor
+rows, edited rows date-stamped while untouched rows stay NULL, FINALISED
+label + LastEdited column, failed import finalises nothing) ALL PASS;
+full suite 31/31 PASS. NOTE: all existing races show PROVISIONAL until
+they go through one review import.
+
+=============================
 To Test (coded 2026-12-30, regression PASS - new test + full suite 31/31, awaiting RO human test per process rule - Ctrl+F5 first, JS is cached)
 
 KANBAN "Step 2: RO end-of-day review + combined Sailwave download" == CODED 2026-12-30

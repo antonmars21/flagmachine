@@ -16,6 +16,11 @@ Covers:
    fix); /api/races shows the flag + [EXCLUDED] label.
 5) /api/end-race returns has_results (laps or finishes recorded) for the
    End Race choice modal.
+6) RO decisions 2026-12-30: races are PROVISIONAL (status label only) until
+   a review import finalises them (races.finalised_at date stamp); every
+   sailor row the import writes gets a last_edited date stamp (the audit
+   trail), shown as the read-only LastEdited column in the review CSV; a
+   failed import finalises nothing.
 
 Runs against a scratch copy of score.db - real DB untouched.
 """
@@ -110,8 +115,16 @@ def read_csv(resp):
 def db_rows():
     """Snapshot of race_sailors for change detection."""
     cn = sqlite3.connect(SCRATCH)
-    rows = cn.execute('''SELECT race_id, uid, lap_count, finish_time, code
+    rows = cn.execute('''SELECT race_id, uid, lap_count, finish_time, code, last_edited
                          FROM race_sailors ORDER BY race_id, uid''').fetchall()
+    cn.close()
+    return rows
+
+
+def race_stamps():
+    """Snapshot of races.finalised_at for change detection."""
+    cn = sqlite3.connect(SCRATCH)
+    rows = dict(cn.execute('SELECT race_id, finalised_at FROM races').fetchall())
     cn.close()
     return rows
 
@@ -124,7 +137,7 @@ header = rows[0]
 assert header[:2] == ['RaceID', 'UID'], f'key columns must come first: {header}'
 assert header == ['RaceID', 'UID', 'Fleet', 'Class', 'SailNo', 'HelmName', 'Handicap',
                  'Series', 'Race', 'StartTime', 'FinishTime', 'Elapsed', 'Laps',
-                 'LapTimes', 'Code'], f'unexpected review header: {header}'
+                 'LapTimes', 'Code', 'LastEdited'], f'unexpected review header: {header}'
 data = [dict(zip(header, r)) for r in rows[1:]]
 assert len(data) == 3, f'expected 3 sailors, got {len(data)}'
 assert all(r['RaceID'] == str(race1) for r in data), 'RaceID key column filled'
@@ -140,7 +153,12 @@ rc = by_uid[uids[2]]
 assert rc['Code'] == 'DSQ', f'manual stored code shown raw: {rc}'
 disp = resp.headers.get('Content-Disposition', '')
 assert 'REVIEW' in disp and '.csv' in disp, disp
+# RO decision 2026-12-30: races are PROVISIONAL until the review import
+labels0 = {r['race_id']: r for r in client.get('/api/races').get_json()['races']}
+assert labels0[race1]['finalised_at'] is None, labels0[race1]
+assert '[PROVISIONAL]' in labels0[race1]['label'], labels0[race1]['label']
 print('PASS: review CSV has RaceID/UID keys first, raw Code/Laps/FinishTime, HH:MM:SS times')
+print('PASS: races start PROVISIONAL (status label only, finalised_at NULL)')
 
 # multi-race review download: one header, both races' rows
 resp = client.get(f'/api/export-review-csv?race_ids={race1},{race2}')
@@ -151,16 +169,21 @@ assert race_ids_in_file == {str(race1), str(race2)}, race_ids_in_file
 assert sum(1 for r in rows if r and r[0] == 'RaceID') == 1, 'header written once'
 print('PASS: multi-race review CSV combines races under one header')
 
-# --- 2. no-op round-trip changes nothing ------------------------------------
+# --- 2. no-op round-trip: no sailor rows written, races finalised -----------
 before = db_rows()
 review_body = get_results_csv(client.get(f'/api/export-review-csv?race_ids={race1},{race2}'))
 resp = client.post('/api/import-reviewed-csv', data=review_body,
                    content_type='text/csv')
 data = resp.get_json()
 assert resp.status_code == 200 and data['status'] == 'success', data
-assert data['updated'] == 0, f'no-op round-trip must change nothing: {data}'
-assert db_rows() == before, 'database must be untouched by a no-op round-trip'
-print('PASS: no-op review round-trip writes nothing (second-precision compare)')
+assert data['updated'] == 0, f'no-op round-trip must change no sailor rows: {data}'
+assert db_rows() == before, 'sailor rows must be untouched by a no-op round-trip'
+# RO decision 2026-12-30: importing a reviewed CSV finalises every race it
+# contains - even when no sailor row needed changing
+assert data['finalised'] == sorted([race1, race2]), data
+fin = race_stamps()
+assert fin[race1] and fin[race2], f'reviewed races must be finalised: {fin}'
+print('PASS: no-op round-trip writes no sailor rows (second-precision compare) but finalises the reviewed races')
 
 # --- 3. edited round-trip writes exactly the edited fields ------------------
 rows = read_csv(client.get(f'/api/export-review-csv?race_ids={race1}'))
@@ -200,7 +223,22 @@ rc = cn.execute('SELECT code FROM race_sailors WHERE race_id=? AND uid=?',
                 (race1, uids[2])).fetchone()
 assert rc[0] == '', f'blank cell must clear the code: {rc}'
 cn.close()
+# RO decision 2026-12-30: edited rows carry a last_edited date stamp and
+# the import finalises the race
+assert data['finalised'] == [race1], data
+cn = sqlite3.connect(SCRATCH)
+stamps = dict(cn.execute('SELECT uid, last_edited FROM race_sailors WHERE race_id=?', (race1,)).fetchall())
+race2_stamp = cn.execute('SELECT last_edited FROM race_sailors WHERE race_id=?', (race2,)).fetchone()[0]
+cn.close()
+assert all(stamps.get(u) for u in uids), f'edited rows must carry last_edited: {stamps}'
+assert race2_stamp is None, f'untouched race rows keep last_edited NULL: {race2_stamp}'
+labels1 = {r['race_id']: r for r in client.get('/api/races').get_json()['races']}
+assert labels1[race1]['finalised_at'] and '[FINALISED' in labels1[race1]['label'], labels1[race1]
+rows_chk = read_csv(client.get(f'/api/export-review-csv?race_ids={race1}'))
+li = rows_chk[0].index('LastEdited')
+assert all(r[li] for r in rows_chk[1:]), 'LastEdited column must show the date stamps'
 print('PASS: edited round-trip writes Code/Laps/FinishTime, keeps untouched ISO, summary old->new')
+print('PASS: edited rows date-stamped (last_edited), race FINALISED, label + review CSV show it')
 
 # --- 4. blank cells clear fields --------------------------------------------
 rows = read_csv(client.get(f'/api/export-review-csv?race_ids={race1}'))
@@ -228,6 +266,7 @@ print('PASS: blank cells clear Code / Laps / FinishTime')
 
 # --- 5. all-or-nothing validation -------------------------------------------
 before = db_rows()
+fin_before = race_stamps()
 good_row = [str(race1), uids[0], 'Starling', 'Starling', '1', 'A', '', 'A Series', 'Race 4',
             '13:45:00', '14:17:56', '', '2', '', 'DSQ']
 bad_rows = [
@@ -247,6 +286,7 @@ assert resp.status_code == 400, f'invalid file must 400: {resp.status_code}'
 assert data['status'] == 'error' and len(data['errors']) == 5, data
 assert 'nothing was written' in data['message'], data['message']
 assert db_rows() == before, 'NOTHING may be written when any row is invalid'
+assert race_stamps() == fin_before, 'a failed import must not finalise anything'
 print('PASS: all-or-nothing - 5 bad rows listed, valid row NOT written either')
 
 # missing required column -> 400
