@@ -55,6 +55,9 @@ def main():
             filename = part.split('=', 1)[1].strip()
     if not filename:
         sys.exit('Export returned no filename')
+    # The endpoint quotes filenames (RFC 6266, commit 805017d) - strip the
+    # quotes or the quotes become part of the path and the write fails.
+    filename = filename.strip('"')
     filename = os.path.basename(filename)
 
     os.makedirs(args.out, exist_ok=True)

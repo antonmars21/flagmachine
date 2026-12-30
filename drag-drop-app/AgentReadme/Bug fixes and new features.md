@@ -101,6 +101,55 @@ Human test (on the Dell): run START.bat once -> "Flag Machine" icon appears on
 the desktop; double-click it -> the app launches (one server, the four windows).
 
 =============================
+To Test (coded 2026-12-30, regression PASS 40/40 + end-to-end export PASS, awaiting Anton's verification of the synced DB before Dell delivery)
+
+KANBAN "Data synch: move Dec 12 XMAS + Dec 19 Points races into the master DB" == CODED 2026-12-30
+Directed by Anton: this Windows laptop is the TEST machine, the Dell is CLUB
+PRODUCTION. The two score.db files diverged after race 85 - the same race_id
+means a DIFFERENT race on each machine - so a plain file copy would destroy
+data. The master file 'score - master 20161210.db' (Dell current: races
+52-112, through Dec 16) was behind by exactly the two events recorded ONLY on
+the test laptop: HYC XMAS regatta 12-12-2026 and Points series 19-12-2026.
+Tool: scripts/move_races_between_dbs.py (new). Copies the TARGET db to a new
+--out file (never modifies source or target in place; refuses to overwrite an
+existing output) and inserts only the source races on the given --dates, in
+start order. Race ids are remapped by natural autoincrement (dev 110-117 ->
+master 113-120, avoiding the collision with master's own 110-112); lap_record
+ids remapped with capture_actions.ref_id follow; boat_classes remapped by
+class NAME (numbering differs between machines, e.g. Feva 15 vs 16); sailors
+missing from the target registry are copied (class_id remapped), target
+registry wins on conflicts. Built-in verification re-checks that every
+pre-existing target row is unchanged, per-race row counts match, and no
+orphan sailor/class references exist; exits non-zero on failure.
+Run result: 8 races moved (Dec 12 XMAS x5, Dec 19 Points x3) into 'score -
+master 20161210_synced-2026-12-30.db'. 7 sailors added (SL-156 Ruben Fiest,
+SL-191 Silvanna Nieto, SL-2021 Melissa Dentice, SL-2209 Emma Coley, SL-365
+Chris Mitchell, SL-Red Victoria Coley, SL-Yellow Lucy Coley); 2 classes added
+(Frostply, Quest). 4 registry discrepancies where the target was kept:
+Werner Hennig/Henning (SL-0325), Melissa sail 2021 vs 2111 (SL-2040), Benjamin
+Dawson 4474 vs 4486 (SL-2043), Zoe Moran 862 vs 02054 (SL-263). 10 undone
+Step-Back log entries had dangling ref_ids in the SOURCE (pre-existing: undo
+deletes the lap row but keeps the log entry) - set to NULL; safe because
+/api/restore-last re-creates the lap from the action row and assigns a fresh
+ref_id. Backups (md5-verified): SessionDocs/backup_2026-12-30_pre-sync/.
+Also fixed scripts/export_race_by_id.py: strip the RFC 6266 quotes the
+export endpoint puts around Content-Disposition filenames (regression from
+commit 805017d) - the script could not write series-named export files.
+Regression: scripts/test_move_races.py (new) 40/40 PASS on scratch copies.
+End-to-end: exported moved races 113 and 118 from the synced DB through the
+real /api/export-race-csv endpoint (scripts/export_race_by_id.py) - correct
+series names (HYC XMAS REGATTS & DINNER 12-12-2026; Points Races club sailing
+R8 19-12-2026 - series-continuous numbering across Oct 24/Nov 28/Dec 19),
+class start times, finish times, lap times and DNF codes all present.
+Human test: Anton to verify 'score - master 20161210_synced-2026-12-30.db'
+(row counts, a known sailor's results) before it replaces score.db on the
+Dell. Note for the registry: Melissa Dentice now exists as SL-2021 (added,
+used by the XMAS races) and SL-2040 (master, used by the Points races) - both
+export as Starling 2021 so Sailwave class+sailno matching merges them, but
+the RO may want to consolidate the registry later. Pre-existing registry
+duplicates (e.g. John Barnard x5, Rob Ebert sail '??') are unchanged.
+
+=============================
 To Test (coded 2026-12-08, regression PASS, awaiting HUMAN browser test per process rule - Ctrl+F5 first, JS is cached)
 
 KANBAN "bigger white drop zone in start sequence" == CODED 2026-12-08
