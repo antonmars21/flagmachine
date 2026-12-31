@@ -11,6 +11,8 @@ REM set "APP_DIR=C:\Users\Public\Documents\drag-drop-app"
 
 REM Use miniconda Python
 set "PYTHON=C:\ProgramData\miniconda3\python.exe"
+REM pythonw = same Python with no console window (for background scripts)
+set "PYTHONW=C:\ProgramData\miniconda3\pythonw.exe"
 
 REM === Sailwave .blw template for the "Export for Sailwave" output.blw ===
 REM EDIT THIS PATH FOR THIS MACHINE if the Sailwave folder lives elsewhere.
@@ -20,7 +22,21 @@ set "BLW_TEMPLATE_PATH=C:\Users\Public\Documents\Sailwave\Examples\A_Series_2026
 REM Dell PC option - to use it, REM the line above and remove REM from this one:
 REM set "BLW_TEMPLATE_PATH=C:\Users\Public\Documents\Sailwave\Examples\A_Series_2026-2027_unscored.blw"
 
+REM === Sailwave Results folder watched by the HTM -> PDF poller ===
+REM While the Flag Machine is running, a background poller (pythonw, no
+REM window) watches this folder - CURRENT SEASON folder only, to keep
+REM scanning cheap - and makes a .pdf copy of every new .htm Sailwave
+REM saves, so results can go straight to the website (the CMS only
+REM accepts images and PDF). The poller is single-instance and exits by
+REM itself a few minutes after the app stops. Log file:
+REM htm_to_pdf_poller.log in the app folder. To scan a different season,
+REM set SAILWAVE_SEASON_FILTER (e.g. 2025-2026) before the poller line.
+set "SAILWAVE_RESULTS_DIR=C:\Users\Public\Documents\Sailwave\Results"
+REM Dell PC option - to use it, REM the line above and remove REM from this one:
+REM set "SAILWAVE_RESULTS_DIR=C:\Users\Public\Documents\Sailwave\Results"
+
 if not defined BLW_TEMPLATE_PATH echo NOTE: BLW_TEMPLATE_PATH not set - the built-in default in app.py will be used.
+if not defined SAILWAVE_RESULTS_DIR echo NOTE: SAILWAVE_RESULTS_DIR not set - the HTM -> PDF poller will not start.
 
 REM Check app folder exists
 if not exist "%APP_DIR%\app.py" (
@@ -57,6 +73,7 @@ echo.
 echo App folder: %APP_DIR%
 echo Using Python: %PYTHON%
 echo Sailwave .blw template: %BLW_TEMPLATE_PATH%
+echo Sailwave Results watch: %SAILWAVE_RESULTS_DIR% (HTM -> PDF poller)
 echo.
 
 REM Check if Flask is installed
@@ -68,6 +85,18 @@ if %errorlevel% neq 0 (
         echo ERROR: Failed to install Flask
         pause
         exit /b 1
+    )
+)
+
+REM Start the HTM -> PDF background poller (no console window). It watches
+REM the Sailwave Results folder while the app runs and makes a .pdf copy of
+REM every new .htm. Single-instance: a second START.bat will not start a
+REM duplicate, and the poller exits itself after the app has been stopped
+REM for a few minutes.
+if defined SAILWAVE_RESULTS_DIR (
+    if exist "%APP_DIR%\scripts\htm_to_pdf_poller.py" (
+        start "" "%PYTHONW%" "%APP_DIR%\scripts\htm_to_pdf_poller.py"
+        echo HTM -> PDF poller started, watching: %SAILWAVE_RESULTS_DIR%
     )
 )
 
